@@ -22,6 +22,8 @@ export enum ReportType {
  * One free-text report parsed by AI. Weekly norms are counted from these rows
  * (reading and listening separately) by `week_start`.
  */
+import { InputStats } from './input-stats';
+
 @Entity({ name: 'reports' })
 @Check('chk_reports_type', enumCheck('type', ReportType))
 @Check('chk_reports_method', enumCheck('method', ListeningMethod))
@@ -102,6 +104,10 @@ export class Report {
    */
   @Column({ type: 'jsonb', name: 'ai_metrics', nullable: true })
   aiMetrics!: ReportMetrics | null;
+
+  /** How the text was typed in the Mini App (counters only); null for reports without them. */
+  @Column({ type: 'jsonb', name: 'input_stats', nullable: true })
+  inputStats!: InputStats | null;
 
   /** Monday of the local week (Asia/Tashkent) — the week this report counts towards. */
   @Column({ type: 'date', name: 'week_start' })

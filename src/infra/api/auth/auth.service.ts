@@ -4,6 +4,7 @@ import { ErrorCode, ErrorLevel, ServiceCode } from '../../../common/codes';
 import { AppError } from '../../../common/errors';
 import { AppConfigService } from '../../../config/config.service';
 import { AccessService } from '../../../domain/admins/access.service';
+import { telegramName } from '../../../domain/admins/staff-name.entity';
 import { LoginCodesService } from '../../../domain/admins/login-codes.service';
 import { AccessStatus, RegistrationService } from '../../../domain/students/registration.service';
 import { ApiRole, Principal } from './principal';
@@ -61,6 +62,7 @@ export class AuthService {
       INIT_DATA_MAX_AGE_SEC,
     );
     const staff = await this.access.staffRole(user.id);
+    if (staff) await this.access.rememberName(user.id, telegramName(user));
     const { status, student } = await this.registration.resolve(
       {
         telegramUserId: user.id,

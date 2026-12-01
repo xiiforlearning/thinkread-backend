@@ -10,7 +10,14 @@ import { AdminRole } from '../../../domain/admins/admin.entity';
 import { FlagStatus } from '../../../domain/flags/flag.enums';
 import { FlagsService } from '../../../domain/flags/flags.service';
 import { GroupsService } from '../../../domain/groups/groups.service';
-import { recentWeekStarts, weekBounds } from '../../../domain/norms/week';
+import {
+  closedSlots,
+  normDue,
+  recentWeekStarts,
+  shareMeeting,
+  slotsPerWeek,
+  weekBounds,
+} from '../../../domain/norms/week';
 import { ReportsService } from '../../../domain/reports/reports.service';
 import { Health, healthOf, silentDays } from '../../../domain/students/health';
 import { displayNameOf } from '../../../domain/students/name-validation';
@@ -93,14 +100,23 @@ export class AdminOverviewController {
       scope.isOwner ? this.usage.report(monthFrom, now, 0) : Promise.resolve(null),
     ]);
 
+    const overLimit = await this.flags.overLimitIds(newFlags, tz);
     const norms = globalConfig.norms;
     const cell = (id: string, week: string): { reading: number; listening: number } =>
       counts.get(`${id}|${week}`) ?? { reading: 0, listening: 0 };
+    // The running week is measured by its closed windows ("on track"), a finished one by the
+    // whole norm — otherwise the share is 0% until Sunday night.
+    const running = starts[0];
+    const closed = closedSlots(running, now, tz);
+    const closedCounts = await this.reports.countsByWeek(ids, [running], closed);
     const rate = (week: string, pick: 'reading' | 'listening'): number => {
-      if (ids.length === 0) return 0;
       const norm = pick === 'reading' ? norms.readingPerWeek : norms.listeningPerWeek;
-      const met = ids.filter((id) => cell(id, week)[pick] >= norm).length;
-      return Math.round((met / ids.length) * 100) / 100;
+      if (week !== running) return shareMeeting(ids, (id) => cell(id, week)[pick], norm);
+      return shareMeeting(
+        ids,
+        (id) => closedCounts.get(`${id}|${week}`)?.[pick] ?? 0,
+        normDue(norm, closed),
+      );
     };
 
     const groupTitles = new Map(groups.map((g) => [g.chatId, groupTitle(g)]));
@@ -230,6 +246,8 @@ export class AdminOverviewController {
     return {
       weekStart: target,
       generatedAt: now.toISOString(),
+      /** Windows of the shown week that are over: the rates are "on track by these". */
+      windows: { closed: target === running ? closed : slotsPerWeek(), total: slotsPerWeek() },
       stats: {
         activeStudents: ids.length,
         pendingStudents: pending.length,
@@ -242,7 +260,8 @@ export class AdminOverviewController {
         listeningRateDelta:
           Math.round((rate(target, 'listening') - rate(previous, 'listening')) * 100) / 100,
         cardsThisWeek: await this.countCards(ids, target, tz),
-        newFlags: newFlags.length,
+        // Cards beyond the weekly limit are folded in the list and not counted as waiting.
+        newFlags: newFlags.filter((f) => !overLimit.has(f.id)).length,
         /** D1: flags raised in the target week, any status — "9 of 17 new". */
         flagsRaisedThisWeek: flagsRaised,
         reportsThisWeek: sumWeek(target),

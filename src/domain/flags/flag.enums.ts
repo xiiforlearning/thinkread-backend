@@ -1,5 +1,10 @@
 /** Quiet flags: a note for the teacher only — never shown to the student, no automatic action. */
 export enum FlagKind {
+  /**
+   * ТЗ v3: the report reads cleaner, smoother and more grown-up than this student writes —
+   * signals from at least two of three groups (errors, style, vocabulary). A radar, not proof.
+   */
+  POSSIBLE_AI = 'POSSIBLE_AI',
   /** Text far above the student's usual level. */
   STYLE_MISMATCH = 'STYLE_MISMATCH',
   /** Too smooth / formal, no personal details — looks generated. */
@@ -18,8 +23,14 @@ export enum FlagKind {
 
 export enum FlagStatus {
   NEW = 'NEW',
+  /**
+   * Legacy "seen": what the single button meant before 01.12.2026. Old cards keep it; new
+   * decisions are CONFIRMED or DISMISSED.
+   */
   REVIEWED = 'REVIEWED',
-  /** False alarm — also feedback for tuning the authenticity prompt. */
+  /** The teacher checked (questions in class) and the suspicion held. */
+  CONFIRMED = 'CONFIRMED',
+  /** False alarm — also feedback for tuning the thresholds. */
   DISMISSED = 'DISMISSED',
 }
 
@@ -46,6 +57,62 @@ export interface ReportMetrics {
   errorsPer100: number;
   /** Constructions or vocabulary above the student's level, quotes verified in the text. */
   advanced: number;
+  /**
+   * 3 = measured by the `report_errors` skill and the code markers of ТЗ v3. Only these are
+   * comparable with each other: a profile is built from v3 metrics alone.
+   */
+  v?: 3;
+  /** Verified errors per category (MECHANICS included here, but not in `errorsPer100`). */
+  errorCats?: Record<string, number>;
+  /** Capital letters, full stops, run-on sentences — per 100 words, counted apart. */
+  mechanicsPer100?: number;
+  /** How the text is written, counted by code (see `StyleFeatures`). */
+  style?: {
+    sentenceLen: number;
+    colloquial: number;
+    bookish: number;
+    bookishWords: string[];
+    punct: number;
+    moral: string[];
+    tense: 'PAST' | 'PRESENT' | 'MIXED';
+  };
+  /** Words of the prose above the student's level, as written. */
+  aboveLevel?: string[];
+}
+
+/** One highlighted span of the fragment shown in a Possible AI card. */
+export interface FragmentMark {
+  start: number;
+  end: number;
+  /** `level` = a word above the student's level, `style` = a shift from the usual style. */
+  kind: 'level' | 'style';
+}
+
+/** Everything the Possible AI card shows (ТЗ v3 §3.6); every number is counted by code. */
+export interface PossibleAiDetails {
+  /** Groups of signs that fired: A errors, B style, C vocabulary. */
+  groups: Array<'A' | 'B' | 'C'>;
+  /** Strength of the card: the groups first, then how far each sign went. Sorts the list. */
+  weight: number;
+  /** `profile` = compared with the student's own reports, `level` = with the level's norm. */
+  basis: 'profile' | 'level';
+  profileReports: number;
+  errors: {
+    now: number;
+    usual: number;
+    /** The student's typical error categories that are absent from this report. */
+    typicalGone: string[];
+  };
+  /** Words above the level that are new for the student (not in earlier reports or the dictionary). */
+  aboveLevel: string[];
+  /** Style markers that deviate from the profile, with the words or signs behind them. */
+  style: Array<{ id: string; evidence: string[] }>;
+  /** One or two sentences of the report with what is "not his" highlighted. */
+  fragment: { text: string; marks: FragmentMark[] } | null;
+  /** Words to ask the meaning of in class. */
+  ask: string[];
+  /** Verified error quotes (the folded "Errors found" list). */
+  errorQuotes: string[];
 }
 
 /**
@@ -61,6 +128,8 @@ export interface FlagDetails {
   errors?: string[];
   /** Verified above-level fragments. */
   advancedQuotes?: string[];
+  /** POSSIBLE_AI (ТЗ v3): the groups, the numbers and the fragment of the card. */
+  possibleAi?: PossibleAiDetails;
   /** SPOT_CHECK_FAILED (F7): the question, the student's answer and the fragment of the report the grader relied on. */
   spotCheck?: {
     question: string;

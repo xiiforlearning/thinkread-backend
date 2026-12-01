@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, Repository, SelectQueryBuilder } from 'typeorm';
 import { ErrorCode, ErrorLevel, ServiceCode } from '../../common/codes';
 import { AppError } from '../../common/errors';
+import { globalConfig } from '../../config/global.config';
+import { weekBounds, weekStart } from '../norms/week';
 import { Flag } from './flag.entity';
 import { FlagClaim, FlagDetails, FlagKind, FlagStatus, SpotCheckVerdict } from './flag.enums';
 import { SpotCheck } from './spot-check.entity';
@@ -16,6 +18,19 @@ export interface RaiseFlagInput {
   claims?: FlagClaim[];
   /** Report-level numbers; merged into the card's details, later values win. */
   details?: Omit<FlagDetails, 'reasons' | 'claims'>;
+}
+
+/** Which cards a query sees: the kinds in use (default), the switched-off ones, or both. */
+export type FlagVisibility = 'active' | 'disabled' | 'all';
+
+/** Kinds the product uses now (`flags.activeKinds`, ТЗ v3 §2). */
+export function activeFlagKinds(): FlagKind[] {
+  const known = new Set<string>(Object.values(FlagKind));
+  return globalConfig.flags.activeKinds.filter((k) => known.has(k)) as FlagKind[];
+}
+
+export function isActiveKind(kind: FlagKind): boolean {
+  return activeFlagKinds().includes(kind);
 }
 
 /** Signals of a flag: `kinds` when filled, else the legacy single `kind`. */
@@ -49,8 +64,10 @@ export class FlagsService {
    * another kind with its own reason, instead of a second card with the same text. Flags not
    * tied to a report (NORM_MISSED_WEEK) stay idempotent per (student, kind).
    */
-  async raise(input: RaiseFlagInput): Promise<Flag> {
+  async raise(input: RaiseFlagInput): Promise<Flag | null> {
     const { studentId, reportId, kind, reason, claims, details } = input;
+    // A switched-off kind raises nothing (ТЗ v3 §2); the callers stay as they are.
+    if (!isActiveKind(kind)) return null;
     const existing = await this.flags.findOne({
       where: reportId
         ? { studentId, reportId, status: FlagStatus.NEW }
@@ -88,6 +105,93 @@ export class FlagsService {
     );
   }
 
+  /**
+   * The Possible AI card of a report: always its own card (never merged into another kind),
+   * one per report. A re-check refreshes a card nobody decided on yet and leaves a decided one.
+   */
+  async upsertPossibleAi(input: {
+    studentId: string;
+    reportId: string;
+    reason: string;
+    details: FlagDetails;
+  }): Promise<Flag | null> {
+    if (!isActiveKind(FlagKind.POSSIBLE_AI)) return null;
+    const existing = await this.flags.findOne({
+      where: { reportId: input.reportId, kind: FlagKind.POSSIBLE_AI },
+    });
+    if (existing && existing.status !== FlagStatus.NEW) return existing;
+    const reasons = { [FlagKind.POSSIBLE_AI]: input.reason };
+    if (existing) {
+      existing.reason = input.reason;
+      existing.details = { ...input.details, reasons };
+      return this.flags.save(existing);
+    }
+    return this.flags.save(
+      this.flags.create({
+        studentId: input.studentId,
+        reportId: input.reportId,
+        kind: FlagKind.POSSIBLE_AI,
+        kinds: [FlagKind.POSSIBLE_AI],
+        reason: input.reason,
+        details: { ...input.details, reasons },
+        status: FlagStatus.NEW,
+      }),
+    );
+  }
+
+  /** The Possible AI card of a report, if there is one. */
+  possibleAiOf(reportId: string): Promise<Flag | null> {
+    return this.flags.findOne({ where: { reportId, kind: FlagKind.POSSIBLE_AI } });
+  }
+
+  /** Possible AI cards raised in `[from, to)`, any status — the weekly limit counts them. */
+  possibleAiBetween(from: Date, to: Date): Promise<Flag[]> {
+    return this.flags
+      .createQueryBuilder('f')
+      .where('f.kind = :kind', { kind: FlagKind.POSSIBLE_AI })
+      .andWhere('f.created_at >= :from AND f.created_at < :to', { from, to })
+      .getMany();
+  }
+
+  /**
+   * ТЗ v3 §3.3: no more than `weeklyLimit` Possible AI cards a week for the whole school — the
+   * strongest are shown, the rest are folded ("over the limit"), never hidden for good. A card
+   * the teacher already decided on keeps its place; the free places go to the NEW cards by
+   * weight. Returns the ids of the folded cards among `flags`.
+   */
+  async overLimitIds(flags: readonly Flag[], timeZone: string): Promise<Set<string>> {
+    const own = flags.filter((f) => f.kind === FlagKind.POSSIBLE_AI);
+    const out = new Set<string>();
+    if (own.length === 0) return out;
+    const weekOf = (f: Flag): string => weekStart(f.createdAt, timeZone);
+    const weeks = [...new Set(own.map(weekOf))].sort();
+    const from = weekBounds(new Date(`${weeks[0]}T12:00:00Z`), timeZone).from;
+    const to = weekBounds(new Date(`${weeks[weeks.length - 1]}T12:00:00Z`), timeZone).to;
+    const all = await this.possibleAiBetween(from, to);
+    const limit = globalConfig.ai.possibleAi.weeklyLimit;
+    const weightOf = (f: Flag): number => f.details?.possibleAi?.weight ?? 0;
+    for (const week of weeks) {
+      const cards = all.filter((f) => weekOf(f) === week);
+      const decided = cards.filter((f) => f.status !== FlagStatus.NEW).length;
+      const fresh = cards
+        .filter((f) => f.status === FlagStatus.NEW)
+        .sort((a, b) => weightOf(b) - weightOf(a) || a.createdAt.getTime() - b.createdAt.getTime());
+      for (const f of fresh.slice(Math.max(0, limit - decided))) out.add(f.id);
+    }
+    return out;
+  }
+
+  /** Narrow a query to the cards of the kinds in use, the switched-off ones, or leave it. */
+  private scope(qb: SelectQueryBuilder<Flag>, visibility: FlagVisibility): void {
+    if (visibility === 'all') return;
+    const kinds = activeFlagKinds();
+    const has =
+      kinds.length === 0
+        ? 'FALSE'
+        : '(f.kind IN (:...activeKinds) OR jsonb_exists_any(f.kinds, ARRAY[:...activeKinds]::text[]))';
+    qb.andWhere(visibility === 'active' ? has : `NOT ${has}`, { activeKinds: kinds });
+  }
+
   findNew(): Promise<Flag[]> {
     return this.flags.find({ where: { status: FlagStatus.NEW }, order: { createdAt: 'ASC' } });
   }
@@ -116,9 +220,13 @@ export class FlagsService {
     studentId?: string;
     studentIds?: string[] | null;
     limit?: number;
+    /** Default: only the kinds in use; the old cards stay reachable as `disabled`. */
+    visibility?: FlagVisibility;
   }): Promise<Flag[]> {
     if (filter.studentIds && filter.studentIds.length === 0) return Promise.resolve([]);
     const qb = this.flags.createQueryBuilder('f');
+    // Asking for one kind by name is explicit: it is found whether or not the kind is in use.
+    this.scope(qb, filter.visibility ?? (filter.kind ? 'all' : 'active'));
     if (filter.status) qb.andWhere('f.status = :status', { status: filter.status });
     // A kind may be the card's first signal or one of the later ones.
     if (filter.kind)
@@ -136,9 +244,10 @@ export class FlagsService {
   }
 
   /**
-   * Students with a flag the teacher confirmed (REVIEWED) on a report of the given week — they
-   * are left out of that week's Top 3 (customer decision 02.11.2026: only confirmed flags count,
-   * a new or dismissed card never costs anything).
+   * Students with a flag the teacher confirmed on a report of the given week — they are left
+   * out of that week's Top 3 (customer decision 02.11.2026: only confirmed flags count, a new
+   * or dismissed card never costs anything). CONFIRMED is the decision since 01.12.2026; the
+   * legacy REVIEWED of older weeks keeps the meaning it had then.
    */
   async confirmedInWeek(studentIds: string[] | null, weekStart: string): Promise<Set<string>> {
     if (studentIds && studentIds.length === 0) return new Set();
@@ -146,20 +255,23 @@ export class FlagsService {
       .createQueryBuilder('f')
       .select('DISTINCT f.student_id', 'studentId')
       .innerJoin('reports', 'r', 'r.id = f.report_id')
-      .where('f.status = :status', { status: FlagStatus.REVIEWED })
+      .where('f.status IN (:...statuses)', {
+        statuses: [FlagStatus.CONFIRMED, FlagStatus.REVIEWED],
+      })
       .andWhere('r.week_start = :weekStart', { weekStart });
     if (studentIds) qb.andWhere('f.student_id IN (:...studentIds)', { studentIds });
     const rows = await qb.getRawMany<{ studentId: string }>();
     return new Set(rows.map((r) => r.studentId));
   }
 
-  /** Flags raised in `[from, to)` for the students (null = everyone), any status. */
+  /** Flags of the kinds in use raised in `[from, to)` for the students (null = everyone), any status. */
   async countRaisedBetween(studentIds: string[] | null, from: Date, to: Date): Promise<number> {
     if (studentIds && studentIds.length === 0) return 0;
     const qb = this.flags
       .createQueryBuilder('f')
       .select('COUNT(*)', 'count')
       .where('f.created_at >= :from AND f.created_at < :to', { from, to });
+    this.scope(qb, 'active');
     if (studentIds) qb.andWhere('f.student_id IN (:...studentIds)', { studentIds });
     const row = await qb.getRawOne<{ count: string }>();
     return Number(row?.count ?? 0);
@@ -180,13 +292,14 @@ export class FlagsService {
       .addSelect('COUNT(*)', 'count')
       .where('f.status = :status', { status: FlagStatus.NEW })
       .groupBy('f.student_id');
+    this.scope(qb, 'active');
     if (studentIds) qb.andWhere('f.student_id IN (:...studentIds)', { studentIds });
     const rows = await qb.getRawMany<{ studentId: string; count: string }>();
     for (const r of rows) out.set(r.studentId, Number(r.count));
     return out;
   }
 
-  async review(id: string, status: FlagStatus.REVIEWED | FlagStatus.DISMISSED): Promise<void> {
+  async review(id: string, status: Exclude<FlagStatus, FlagStatus.NEW>): Promise<void> {
     await this.flags.update({ id }, { status, reviewedAt: new Date() });
   }
 

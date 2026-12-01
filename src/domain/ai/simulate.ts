@@ -1,3 +1,5 @@
+import { reasonByRule } from './ai-reason.prompt';
+import { tenseOf } from './style-markers';
 import type Anthropic from '@anthropic-ai/sdk';
 import { isBasicWord } from '../words/basic';
 import { extractWordList, lemmaOf } from '../words/normalize';
@@ -450,4 +452,42 @@ export function schoolReply(text: string): Record<string, unknown> {
   return {
     text: `Студентов: ${facts.totals?.students ?? students.length}. За ${lastFull?.label ?? 'прошлую неделю'} норму по чтению выполнили ${pct(lastFull?.reading)}, по аудированию ${pct(lastFull?.listening)}. Здоровье: активны ${h.good ?? 0}, отстают ${h.warn ?? 0}, проблема ${h.bad ?? 0}. Без отчётов на этой неделе: ${(facts.missedThisWeek ?? []).length}${top.length ? `. Больше всех читают: ${top.map((t) => `${t.name} (${t.pages} стр.)`).join(', ')}` : ''}. Новых пометок: ${facts.totals?.flagsNew ?? 0}.`,
   };
+}
+
+/**
+ * `report_errors` without a model: a few of the plainest slips as exact quotes with their
+ * categories, the tense by the verb forms, no levels for unknown words.
+ */
+export function reportErrors(text: string): Record<string, unknown> {
+  let prose = text;
+  try {
+    const parsed = JSON.parse(text) as { text?: string };
+    if (typeof parsed.text === 'string') prose = parsed.text;
+  } catch {
+    /* plain text */
+  }
+  const errors: Array<{ quote: string; category: string; fix: string }> = [];
+  const add = (re: RegExp, category: string, fix: (m: RegExpMatchArray) => string): void => {
+    for (const m of prose.matchAll(re)) errors.push({ quote: m[0], category, fix: fix(m) });
+  };
+  add(
+    /\b(he|she|it) (don't|have|go|want|like|say)\b/gi,
+    'AGREEMENT',
+    (m) =>
+      `${m[1]} ${{ "don't": "doesn't", have: 'has', go: 'goes', want: 'wants', like: 'likes', say: 'says' }[m[2].toLowerCase()] ?? m[2]}`,
+  );
+  add(/\b(didn't|did not) (\w+ed|went|saw|took)\b/gi, 'TENSE', (m) => `${m[1]} …`);
+  add(/\b\w+ i \w+\b/g, 'MECHANICS', (m) => m[0].replace(' i ', ' I '));
+  add(/\b(becouse|frend|wich|beatiful|realy)\b \w+/gi, 'SPELLING', (m) => m[0]);
+  return { errors: errors.slice(0, 20), tense: tenseOf(prose), word_levels: [] };
+}
+
+/** `ai_reason` without a model: the rule-based sentence. */
+export function aiReason(text: string): Record<string, unknown> {
+  try {
+    const facts = JSON.parse(text) as Parameters<typeof reasonByRule>[0];
+    return { text: reasonByRule(facts) };
+  } catch {
+    return { text: 'Текст заметно отличается от того, как он пишет обычно.' };
+  }
 }

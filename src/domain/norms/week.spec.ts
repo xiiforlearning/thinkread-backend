@@ -1,6 +1,9 @@
 import {
+  closedSlots,
   daysLeftInSlot,
   localDay,
+  normDue,
+  shareMeeting,
   slotOf,
   slotViews,
   weekBounds,
@@ -66,5 +69,36 @@ describe('submission windows (N1)', () => {
       'missed',
       'done',
     ]);
+  });
+});
+
+describe('weekly norm mid-week (v3 §5: the share is not 0% until Sunday)', () => {
+  const tz = 'Asia/Tashkent';
+  // The week of Monday 2026-11-23: windows Mon–Tue, Wed–Thu, Fri–Sun.
+  const at = (day: string): Date => new Date(`${day}T07:00:00Z`);
+
+  it('counts the windows that are over', () => {
+    expect(closedSlots('2026-11-23', at('2026-11-23'), tz)).toBe(0);
+    expect(closedSlots('2026-11-23', at('2026-11-24'), tz)).toBe(0);
+    expect(closedSlots('2026-11-23', at('2026-11-25'), tz)).toBe(1);
+    expect(closedSlots('2026-11-23', at('2026-11-27'), tz)).toBe(2);
+    expect(closedSlots('2026-11-23', at('2026-11-29'), tz)).toBe(2);
+    expect(closedSlots('2026-11-23', at('2026-11-30'), tz)).toBe(3);
+  });
+
+  it('asks only for what the closed windows could hold', () => {
+    expect(normDue(3, 0)).toBe(0);
+    expect(normDue(3, 2)).toBe(2);
+    expect(normDue(3, 3)).toBe(3);
+    // A norm of two leaves one window to spare.
+    expect(normDue(2, 1)).toBe(0);
+    expect(normDue(2, 2)).toBe(1);
+  });
+
+  it('measures the share of students who are on track', () => {
+    const filled: Record<string, number> = { a: 2, b: 1, c: 0 };
+    expect(shareMeeting(['a', 'b', 'c'], (id) => filled[id], 2)).toBe(0.33);
+    expect(shareMeeting(['a', 'b', 'c'], (id) => filled[id], 1)).toBe(0.67);
+    expect(shareMeeting([], () => 0, 1)).toBe(0);
   });
 });

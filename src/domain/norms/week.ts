@@ -126,6 +126,37 @@ export function slotViews(
   });
 }
 
+/**
+ * How many windows of the week starting on `weekStart` are over at `now` — 0 on Monday and
+ * Tuesday, all of them once the week has ended.
+ */
+export function closedSlots(weekStart: string, now: Date, timeZone: string): number {
+  const monday = parseISO(`${weekStart}T00:00:00`);
+  const today = localDay(now, timeZone);
+  return globalConfig.norms.slotWindows.filter(
+    (days) => format(addDays(monday, days[days.length - 1] - 1), 'yyyy-MM-dd') < today,
+  ).length;
+}
+
+/**
+ * What a student must have filled in the closed windows to still be able to meet `norm` this
+ * week: the whole norm once the week is over, less while windows remain. The dashboard's
+ * "weekly norm" share is measured against this, so it is not 0% until Sunday night.
+ */
+export function normDue(norm: number, closed: number): number {
+  return Math.max(0, norm - (slotsPerWeek() - closed));
+}
+
+/** Share (0..1, two decimals) of `ids` whose count reaches `due`; 0 for an empty list. */
+export function shareMeeting(
+  ids: readonly string[],
+  countOf: (id: string) => number,
+  due: number,
+): number {
+  if (ids.length === 0) return 0;
+  return Math.round((ids.filter((id) => countOf(id) >= due).length / ids.length) * 100) / 100;
+}
+
 /** Local days left in the current window, counting today (1 = the window closes today). */
 export function daysLeftInSlot(now: Date, timeZone: string): number {
   const weekday = getISODay(toZonedTime(now, timeZone));

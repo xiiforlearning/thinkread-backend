@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { globalConfig } from '../../config/global.config';
+import { FlagKind } from '../flags/flag.enums';
 import { ReportMetrics } from '../flags/flag.enums';
 import { GroupLevel, ListeningMethod } from '../groups/level';
 import { Report, ReportType } from '../reports/report.entity';
@@ -91,6 +92,7 @@ function make(
     flags as never,
     students as never,
     { aiModelAuthenticity: 'claude-haiku-4-5' } as never,
+    { check: jest.fn().mockResolvedValue(undefined) } as never,
   );
   svc.random = () => random;
   return { svc, flags, students, usageSvc, reports };
@@ -100,6 +102,19 @@ const kindsRaised = (flags: { raise: jest.Mock }): string[] =>
   flags.raise.mock.calls.map((c) => (c[0] as { kind: string }).kind);
 
 describe('AuthenticityService', () => {
+  // These are the rules of the kinds switched off by ТЗ v3 §2: the tests run with them in use.
+  let savedKinds: string[];
+  beforeAll(() => {
+    savedKinds = globalConfig.flags.activeKinds;
+    // …and without Possible AI, whose measurement owns `ai_metrics` when it is on.
+    globalConfig.flags.activeKinds = Object.values(FlagKind).filter(
+      (k) => k !== FlagKind.POSSIBLE_AI,
+    );
+  });
+  afterAll(() => {
+    globalConfig.flags.activeKinds = savedKinds;
+  });
+
   it('forces the evidence tool, logs usage, stores the metrics and raises nothing on a clean report', async () => {
     const llm = evidenceLlm({});
     const { svc, flags, usageSvc, reports } = make(llm);

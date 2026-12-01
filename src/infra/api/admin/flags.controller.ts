@@ -10,8 +10,11 @@ import {
 } from '@nestjs/common';
 import { groupTitle } from '../../../domain/groups/group.entity';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AppConfigService } from '../../../config/config.service';
 import { AdminRole } from '../../../domain/admins/admin.entity';
+import { globalConfig } from '../../../config/global.config';
 import { Flag } from '../../../domain/flags/flag.entity';
+import { FlagKind } from '../../../domain/flags/flag.enums';
 import { FlagsService } from '../../../domain/flags/flags.service';
 import { GroupsService } from '../../../domain/groups/groups.service';
 import { ReportsService } from '../../../domain/reports/reports.service';
@@ -36,6 +39,7 @@ export class AdminFlagsController {
     private readonly students: StudentsService,
     private readonly groups: GroupsService,
     private readonly reports: ReportsService,
+    private readonly config: AppConfigService,
   ) {}
 
   private async enrich(flags: Flag[]): Promise<Record<string, unknown>[]> {
@@ -51,11 +55,12 @@ export class AdminFlagsController {
         .filter((c) => title.has(c))
         .map((chatId) => ({ chatId, title: title.get(chatId) as string }));
     const byId = new Map(students.map((s) => [s.id, s]));
-    const reports = await Promise.all(
-      flags.map((f) => (f.reportId ? this.reports.findById(f.reportId) : null)),
-    );
+    const [over, ...reports] = await Promise.all([
+      this.flags.overLimitIds(flags, this.config.timezone),
+      ...flags.map((f) => (f.reportId ? this.reports.findById(f.reportId) : null)),
+    ]);
     return flags.map((f, i) =>
-      flagView(f, byId.get(f.studentId) ?? null, refs(f.studentId), reports[i]),
+      flagView(f, byId.get(f.studentId) ?? null, refs(f.studentId), reports[i], over.has(f.id)),
     );
   }
 
@@ -66,7 +71,10 @@ export class AdminFlagsController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Flags in scope, newest first (default: every status)' })
+  @ApiOperation({
+    summary:
+      'Flags in scope, newest first (default: every status, the kinds in use; kinds=disabled shows the switched-off ones)',
+  })
   async list(
     @CurrentPrincipal() principal: Principal,
     @Query() q: FlagsQueryDto,
@@ -78,6 +86,7 @@ export class AdminFlagsController {
       studentId: q.studentId,
       studentIds: await this.scope.studentIds(scope),
       limit: 200,
+      visibility: q.kinds,
     });
     return this.enrich(flags);
   }
@@ -96,9 +105,17 @@ export class AdminFlagsController {
     await this.visible(scope, flag);
     const [view] = await this.enrich([flag]);
     const report = flag.reportId ? await this.reports.findById(flag.reportId) : null;
-    const previous = report
-      ? await this.reports.recent(flag.studentId, report.type, 3, report.id)
-      : [];
+    // Possible AI compares with the profile: the last reports of both types before this one.
+    const previous = !report
+      ? []
+      : flag.kind === FlagKind.POSSIBLE_AI
+        ? await this.reports.recentAny(
+            flag.studentId,
+            report.createdAt,
+            globalConfig.ai.possibleAi.history,
+            report.id,
+          )
+        : await this.reports.recent(flag.studentId, report.type, 3, report.id);
     return {
       ...view,
       report: report
@@ -110,7 +127,7 @@ export class AdminFlagsController {
 
   @Post(':id/review')
   @ApiOperation({
-    summary: '"Проверено" (REVIEWED) or "Ложная тревога" (DISMISSED) — feedback for tuning',
+    summary: '"Подтверждено" (CONFIRMED) or "Ложная тревога" (DISMISSED) — feedback for tuning',
   })
   async review(
     @CurrentPrincipal() principal: Principal,

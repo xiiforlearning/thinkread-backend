@@ -7,6 +7,7 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -88,10 +89,13 @@ export class ExportQueryDto {
 export class SubmitReportDto {
   @IsEnum(ReportType) type!: ReportType;
   @IsString() @MinLength(5) @MaxLength(20_000) text!: string;
+  /** The typing counters of the field (see `InputStats`); cleaned on the server. */
+  @IsOptional() @IsObject() input?: Record<string, unknown>;
 }
 
 export class ClarifyDto {
   @IsString() @MinLength(1) @MaxLength(5000) text!: string;
+  @IsOptional() @IsObject() input?: Record<string, unknown>;
 }
 
 /** The word list as the student left it on the confirmation screen; omitted = the extracted list. */

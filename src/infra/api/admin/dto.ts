@@ -25,6 +25,15 @@ export class OverviewQueryDto {
   @IsOptional() @IsIn(['this', 'last']) week?: 'this' | 'last';
 }
 
+/** ТЗ v3 §4: a presentation mark of the No report table. */
+export class PresentationDto {
+  @IsIn(['assign', 'done']) action!: 'assign' | 'done';
+  /** Local day `YYYY-MM-DD`; default — today. */
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string;
+  /** Monday of the week the presentation is for. */
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) weekStart?: string;
+}
+
 export class StudentsQueryDto {
   @IsOptional() @IsString() @MaxLength(100) q?: string;
   @IsOptional() @IsIn(['good', 'warn', 'bad']) health?: 'good' | 'warn' | 'bad';
@@ -48,12 +57,16 @@ export class FlagsQueryDto {
   @IsOptional() @IsEnum(FlagStatus) status?: FlagStatus;
   @IsOptional() @IsEnum(FlagKind) kind?: FlagKind;
   @IsOptional() @IsUUID('4') studentId?: string;
+  /** `active` (default) = the kinds in use, `disabled` = the switched-off kinds, `all`. */
+  @IsOptional() @IsIn(['active', 'disabled', 'all']) kinds?: 'active' | 'disabled' | 'all';
 }
 
 export class ReviewFlagDto {
-  @IsIn([FlagStatus.REVIEWED, FlagStatus.DISMISSED]) status!:
-    | FlagStatus.REVIEWED
-    | FlagStatus.DISMISSED;
+  /** CONFIRMED or DISMISSED (false alarm); REVIEWED is accepted for the old cards. */
+  @IsIn([FlagStatus.CONFIRMED, FlagStatus.DISMISSED, FlagStatus.REVIEWED]) status!:
+    | FlagStatus.CONFIRMED
+    | FlagStatus.DISMISSED
+    | FlagStatus.REVIEWED;
 }
 
 export class GroupPatchDto {

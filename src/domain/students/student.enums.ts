@@ -1,3 +1,4 @@
+import type { InputStats } from '../reports/input-stats';
 export enum StudentStatus {
   /** Passed the membership check, has not given a real first and last name yet. */
   PENDING_NAME = 'PENDING_NAME',
@@ -74,4 +75,6 @@ export interface ReportDraft {
   hasList?: boolean;
   /** Words beyond the per-report cap that were left out of the list. */
   droppedWords?: number;
+  /** The Mini App's typing counters for everything written so far. */
+  input?: InputStats | null;
 }

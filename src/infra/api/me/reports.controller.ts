@@ -16,6 +16,7 @@ import { AppError } from '../../../common/errors';
 import { AppConfigService } from '../../../config/config.service';
 import { IntakeResult, ReportIntakeService } from '../../../domain/ai/report-intake.service';
 import { ReportType } from '../../../domain/reports/report.entity';
+import { cleanInput } from '../../../domain/reports/input-stats';
 import { ReportsService } from '../../../domain/reports/reports.service';
 import { Student } from '../../../domain/students/student.entity';
 import { JwtAuthGuard, StudentGuard } from '../auth/guards';
@@ -109,7 +110,14 @@ export class MeReportsController {
     @Body() dto: SubmitReportDto,
   ): Promise<Record<string, unknown>> {
     return intakeView(
-      await this.intake.submit(student, dto.type, dto.text, new Date(), this.config.timezone),
+      await this.intake.submit(
+        student,
+        dto.type,
+        dto.text,
+        new Date(),
+        this.config.timezone,
+        cleanInput(dto.input),
+      ),
     );
   }
 
@@ -122,7 +130,14 @@ export class MeReportsController {
     @Body() dto: ClarifyDto,
   ): Promise<Record<string, unknown>> {
     return intakeView(
-      await this.intake.clarify(student, draftId, dto.text, new Date(), this.config.timezone),
+      await this.intake.clarify(
+        student,
+        draftId,
+        dto.text,
+        new Date(),
+        this.config.timezone,
+        cleanInput(dto.input),
+      ),
     );
   }
 

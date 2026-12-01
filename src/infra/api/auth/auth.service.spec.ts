@@ -27,7 +27,10 @@ function make(
 ): { auth: AuthService; registration: { resolve: jest.Mock }; loginCodes: { redeem: jest.Mock } } {
   const registration = { resolve: jest.fn().mockResolvedValue({ status, student }) };
   const loginCodes = { redeem: jest.fn() };
-  const access = { staffRole: jest.fn().mockResolvedValue(staff) };
+  const access = {
+    staffRole: jest.fn().mockResolvedValue(staff),
+    rememberName: jest.fn().mockResolvedValue(undefined),
+  };
   const jwt = new JwtService({ secret: 'test-secret' });
   const auth = new AuthService(
     jwt,

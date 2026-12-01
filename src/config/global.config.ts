@@ -117,6 +117,141 @@ export const globalConfig = {
     },
     /** Self-assessed first-pass % this far above the student's average is a PCT_JUMP flag. */
     pctJumpThreshold: 30,
+    /**
+     * The Possible AI flag (ТЗ v3 §3): the report is compared with the student's own profile —
+     * the last `history` measured reports — by three groups of signs counted by code. Every
+     * threshold is here and is tuned on the test set (§6), never hard-coded in the rules.
+     */
+    possibleAi: {
+      /** The profile is the last this many measured reports (both types together). */
+      history: 5,
+      /** With fewer the report is compared with the level's norm and needs all three groups. */
+      minHistory: 3,
+      /** Reports with less prose than this are not judged (and are not part of a profile). */
+      minWords: 40,
+      /** Signals of at least this many groups make a card; three = "high attention". */
+      minGroups: 2,
+      /** No more than this many cards a week for the whole school; the rest are folded. */
+      weeklyLimit: 8,
+      errors: {
+        /** Group A: errors per 100 words at or below this share of the usual rate… */
+        maxShare: 0.5,
+        /** …and at least this many per 100 fewer than usual. */
+        minDrop: 3,
+        /** A student who usually makes fewer errors than this has no group A: B and C decide. */
+        lowBaseline: 2,
+      },
+      /** Group C: this many words above the level that are new for the student. */
+      aboveLevelWords: 3,
+      /** A word counts as "above the level" from this CEFR level on. */
+      aboveLevelFrom: {
+        PRE_INTERMEDIATE: 'B2',
+        INTERMEDIATE: 'B2',
+        UPPER_INTERMEDIATE: 'C1',
+        ADVANCED: 'C2',
+        IELTS: 'C2',
+      } as Record<string, string>,
+      /** What a student of the level usually writes like — the baseline without a profile. */
+      levelNorms: {
+        PRE_INTERMEDIATE: { errorsPer100: 9, sentenceLen: 12, colloquial: 1.5 },
+        INTERMEDIATE: { errorsPer100: 8, sentenceLen: 13, colloquial: 1.5 },
+        UPPER_INTERMEDIATE: { errorsPer100: 6, sentenceLen: 14, colloquial: 1.5 },
+        ADVANCED: { errorsPer100: 5, sentenceLen: 15, colloquial: 1.5 },
+        IELTS: { errorsPer100: 5, sentenceLen: 15, colloquial: 1.5 },
+      } as Record<string, { errorsPer100: number; sentenceLen: number; colloquial: number }>,
+      style: {
+        /** Group B: deviations from the profile by at least this many markers. */
+        minMarkers: 2,
+        /** "Bookish" linkers and words (§3.4); "…" stands for the words in between. */
+        bookish: [
+          'moreover',
+          'furthermore',
+          'additionally',
+          'ultimately',
+          'consequently',
+          'nevertheless',
+          'nonetheless',
+          'pivotal',
+          'testament',
+          'delve',
+          'delves',
+          'tapestry',
+          'underscores',
+          'underscore',
+          'showcases',
+          'highlights',
+          'profound',
+          'intricate',
+          'not only … but also',
+          'in conclusion',
+          'in addition',
+          'as a result',
+          'on the other hand',
+          'overall',
+          'however',
+          'therefore',
+          'particularly',
+        ] as string[],
+        /** The linkers above count when there are at least this many… */
+        bookishMin: 2,
+        /** …and this many times more per 100 words than in the profile. */
+        bookishFactor: 2,
+        /** The intro-details-moral shape: closing phrases that were never there before. */
+        moral: [
+          'this shows that',
+          'this shows how',
+          'this shows us',
+          'this teaches us',
+          'teaches us that',
+          'this highlights',
+          'this reminds us',
+          'reminds us that',
+          'the story shows',
+          'the story teaches',
+          'the moral of',
+          'the lesson is',
+          'the main message',
+          'serves as a reminder',
+          'in conclusion',
+          'to sum up',
+        ] as string[],
+        /** Colloquial marks per 100 words the profile must have for "the colloquial is gone". */
+        colloquialUsual: 1,
+        /** Prose shorter than this cannot be said to have lost its colloquial tone. */
+        colloquialMinWords: 60,
+        /** Sentences this many times longer than usual, and at least `sentenceLenMin` words. */
+        sentenceLenFactor: 1.4,
+        sentenceLenMin: 14,
+        /** MECHANICS slips per 100 words the profile must have for "the commas became perfect". */
+        mechanicsUsual: 2,
+        /** Present tense is a marker when at most this share of the profile is told in it. */
+        presentUsualShare: 0.34,
+      },
+    },
+  },
+
+  input: {
+    /**
+     * The typing tracker of the report field (decision 01.12.2026). Off = soft mode: pastes and
+     * one-shot insertions (the keyboard's clipboard, dictation) are only recorded. On = the
+     * Mini App refuses them and tells the student to type the report here. Owner setting.
+     */
+    blockPaste: false,
+    /** A single insertion of at least this many characters that is not a paste is a "chunk". */
+    chunkChars: 40,
+    /** Typed characters per minute nobody reaches on a phone — the line "faster than a person". */
+    maxCharsPerMinute: 450,
+  },
+
+  flags: {
+    /**
+     * ТЗ v3 «Два флага» (27.11.2026, §2): the dashboard shows and the checks raise only these
+     * kinds. Everything else — Repeat, No words, Generic, Style mismatch, Too polished, the
+     * automatic Spot check, the percent jump, the forwarded message, the missed week (now the
+     * No report table) — is switched off, not deleted: the code and the old cards stay, and a
+     * kind comes back by adding its name here (the teacher's decision only).
+     */
+    activeKinds: ['POSSIBLE_AI'] as string[],
   },
 
   health: {

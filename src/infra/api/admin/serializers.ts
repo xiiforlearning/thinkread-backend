@@ -11,6 +11,8 @@ import { ListCoverage } from '../../../domain/words/word-lists.service';
 import { WordList, WordListItem } from '../../../domain/words/word-list.entity';
 import { reportView } from '../me/serializers';
 
+import { inputView } from '../../../domain/reports/input-stats';
+
 export interface GroupRef {
   chatId: number;
   title: string;
@@ -80,11 +82,18 @@ export function flagView(
   student: Student | null,
   groups: GroupRef[],
   report: Report | null,
+  /** Possible AI: the card is beyond the weekly limit — shown folded, below the strongest. */
+  overLimit = false,
 ): Record<string, unknown> {
   return {
     id: f.id,
     kind: f.kind,
     kinds: kindsOf(f),
+    /** Possible AI: the strength of the card (groups first) — the list is sorted by it. */
+    weight: f.details?.possibleAi?.weight ?? null,
+    overLimit,
+    /** The typing counters of the flagged report, when the Mini App sent them. */
+    input: report ? inputView(report.inputStats) : null,
     status: f.status,
     reason: f.reason,
     reasons: reasonsOf(f),
@@ -101,7 +110,14 @@ export function groupView(
   extra: {
     members: number;
     teachers: Array<{ telegramUserId: number; name: string | null }>;
-    week: { reading: number; listening: number; students: number } | null;
+    week: {
+      reading: number;
+      listening: number;
+      students: number;
+      /** Windows of the running week that are over — the rates are "on track by these". */
+      windowsClosed: number;
+      windows: number;
+    } | null;
   },
 ): Record<string, unknown> {
   return {

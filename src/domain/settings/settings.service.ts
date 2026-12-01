@@ -10,7 +10,8 @@ type Rule =
   | { kind: 'int'; min: number; max: number }
   | { kind: 'number'; min: number; max: number }
   | { kind: 'time' }
-  | { kind: 'date' };
+  | { kind: 'date' }
+  | { kind: 'bool' };
 
 /**
  * What the owner may change from the dashboard: a dotted path into
@@ -32,6 +33,7 @@ export const EDITABLE_SETTINGS: Record<string, Rule> = {
   'reminders.tiredDays': { kind: 'int', min: 1, max: 14 },
   'health.yellowInactiveDays': { kind: 'int', min: 1, max: 30 },
   'health.redInactiveDays': { kind: 'int', min: 1, max: 60 },
+  'input.blockPaste': { kind: 'bool' },
   'ai.spotCheckProbability': { kind: 'number', min: 0, max: 1 },
   'ai.dailyTokenLimitPerStudent': { kind: 'int', min: 1_000, max: 5_000_000 },
 };
@@ -84,6 +86,10 @@ export function validateSetting(key: string, value: unknown): unknown {
   if (rule.kind === 'time') {
     if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))
       throw invalid(key, value);
+    return value;
+  }
+  if (rule.kind === 'bool') {
+    if (typeof value !== 'boolean') throw invalid(key, value);
     return value;
   }
   if (rule.kind === 'date') {

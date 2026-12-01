@@ -2,11 +2,13 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectBot } from 'nestjs-telegraf';
 import { Telegraf } from 'telegraf';
 import { globalConfig } from '../../config/global.config';
+import { AccessService } from '../../domain/admins/access.service';
+import { telegramName } from '../../domain/admins/staff-name.entity';
 import { GroupsService } from '../../domain/groups/groups.service';
 
 interface ChatAdminWithTitle {
   status?: string;
-  user?: { id?: number };
+  user?: { id?: number; first_name?: string; last_name?: string };
   custom_title?: string;
 }
 
@@ -17,6 +19,7 @@ export class TeacherResolverService {
   constructor(
     @InjectBot() private readonly bot: Telegraf,
     private readonly groups: GroupsService,
+    private readonly access: AccessService,
   ) {}
 
   /**
@@ -30,11 +33,16 @@ export class TeacherResolverService {
         chatId,
       )) as ChatAdminWithTitle[];
       const wanted = globalConfig.admin.teacherCustomTitle.toLowerCase();
-      const ids = admins
-        .filter((a) => (a.custom_title ?? '').toLowerCase() === wanted)
+      const teachers = admins.filter((a) => (a.custom_title ?? '').toLowerCase() === wanted);
+      const ids = teachers
         .map((a) => a.user?.id)
         .filter((id): id is number => typeof id === 'number');
       await this.groups.updateTeachers(chatId, ids);
+      // The dashboard shows teachers by name: keep the one Telegram gives us here.
+      for (const a of teachers) {
+        if (typeof a.user?.id === 'number')
+          await this.access.rememberName(a.user.id, telegramName(a.user));
+      }
       this.logger.log(`teachers for ${chatId} refreshed: ${ids.length} matched`);
       return ids;
     } catch (err) {

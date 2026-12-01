@@ -185,13 +185,14 @@ export class WeeklySummaryService {
         limit: 5,
       });
       if (before.some((f) => f.reason?.includes(summary.weekLabel))) continue;
-      await this.flags.raise({
+      const raised = await this.flags.raise({
         studentId: m.id,
         reportId: null,
         kind: FlagKind.NORM_MISSED_WEEK,
         reason: `Неделя ${summary.weekLabel}: не сдано ни одного из ${globalConfig.norms.readingPerWeek + globalConfig.norms.listeningPerWeek} отчётов. По правилу школы — повод для презентации.`,
       });
-      flagged += 1;
+      // Switched off since ТЗ v3: the No report table shows the week instead of cards.
+      if (raised) flagged += 1;
     }
     const sentTo: number[] = [];
     if (await this.notifier.sendToUser(this.access.ownerTelegramId, this.format(summary, true)))
