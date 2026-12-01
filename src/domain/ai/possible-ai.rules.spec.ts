@@ -1,3 +1,4 @@
+import { globalConfig } from '../../config/global.config';
 import { ReportMetrics } from '../flags/flag.enums';
 import {
   buildProfile,
@@ -69,7 +70,15 @@ describe('Possible AI rules (ТЗ v3 §3)', () => {
 
   it('with fewer than three reports the level norm is the baseline', () => {
     const p = buildProfile([usual(), usual()], 'PRE_INTERMEDIATE');
-    expect(p).toMatchObject({ basis: 'level', reports: 2, errorsPer100: 9, presentShare: null });
+    // The norm itself is a config value measured on the school's reports.
+    const norm = globalConfig.ai.possibleAi.levelNorms.PRE_INTERMEDIATE;
+    expect(p).toMatchObject({
+      basis: 'level',
+      reports: 2,
+      errorsPer100: norm.errorsPer100,
+      sentenceLen: norm.sentenceLen,
+      presentShare: null,
+    });
   });
 
   it('only v3 metrics with enough prose are part of a profile', () => {
