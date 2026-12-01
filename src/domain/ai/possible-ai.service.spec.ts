@@ -98,7 +98,10 @@ function make(
     setAiMetrics: jest.fn().mockResolvedValue(undefined),
     recentAny: jest.fn().mockResolvedValue(history),
   };
-  const flags = { upsertPossibleAi: jest.fn().mockResolvedValue({ id: 'f1' }) };
+  const flags = {
+    upsertPossibleAi: jest.fn().mockResolvedValue({ id: 'f1' }),
+    confirmedAiReportIds: jest.fn().mockResolvedValue(new Set<string>()),
+  };
   const svc = new PossibleAiService(
     model,
     { record: jest.fn().mockResolvedValue(undefined) } as never,
@@ -257,6 +260,27 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
     const a = await svc.assess(report(POLISHED), student, measured as never);
     expect(a.verdict.aboveLevel).not.toContain('pivotal');
     expect(a.verdict.aboveLevel).not.toContain('underscores');
+  });
+
+  it('reports with a confirmed card are not part of the profile', async () => {
+    const answers = {
+      [REPORT_ERRORS_TOOL_NAME]: { errors: [], tense: 'PRESENT', word_levels: [] },
+    };
+    // Five earlier reports, three of them clean ones the teacher confirmed as not his own.
+    const history = earlier(5);
+    const clean = { ...usual(), errorsPer100: 0, errorCats: {} };
+    for (const r of history.slice(0, 3)) r.aiMetrics = clean;
+    const { svc, flags } = make(answers, history);
+    const measured = await svc.measure(report(POLISHED), student);
+
+    const mixed = await svc.assess(report(POLISHED), student, measured as never);
+    expect(mixed.profile.errorsPer100).toBe(2.8);
+
+    flags.confirmedAiReportIds.mockResolvedValue(new Set(['r0', 'r1', 'r2']));
+    const own = await svc.assess(report(POLISHED), student, measured as never);
+    // Only his own two reports are left: too few for a profile, the level norm is the base.
+    expect(own.profile.basis).toBe('level');
+    expect(own.profile.reports).toBe(2);
   });
 
   it('falls back to the rule-based sentence when the reason call fails', async () => {

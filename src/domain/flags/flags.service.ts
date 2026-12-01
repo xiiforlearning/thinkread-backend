@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository, SelectQueryBuilder } from 'typeorm';
+import { IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { ErrorCode, ErrorLevel, ServiceCode } from '../../common/codes';
 import { AppError } from '../../common/errors';
 import { globalConfig } from '../../config/global.config';
@@ -69,8 +69,9 @@ export class FlagsService {
     // A switched-off kind raises nothing (ТЗ v3 §2); the callers stay as they are.
     if (!isActiveKind(kind)) return null;
     const existing = await this.flags.findOne({
+      // The Possible AI card is always its own card: another signal never joins it.
       where: reportId
-        ? { studentId, reportId, status: FlagStatus.NEW }
+        ? { studentId, reportId, status: FlagStatus.NEW, kind: Not(FlagKind.POSSIBLE_AI) }
         : { studentId, reportId: IsNull(), kind, status: FlagStatus.NEW },
     });
     if (existing) {
@@ -137,6 +138,19 @@ export class FlagsService {
         status: FlagStatus.NEW,
       }),
     );
+  }
+
+  /**
+   * Reports of the student whose Possible AI card the teacher confirmed. They are left out of
+   * the profile: otherwise two or three of them make "clean" the student's usual, and the
+   * flag stops firing for exactly the student it is about.
+   */
+  async confirmedAiReportIds(studentId: string): Promise<Set<string>> {
+    const rows = await this.flags.find({
+      where: { studentId, kind: FlagKind.POSSIBLE_AI, status: FlagStatus.CONFIRMED },
+      select: { reportId: true },
+    });
+    return new Set(rows.map((r) => r.reportId).filter((id): id is string => id !== null));
   }
 
   /** The Possible AI card of a report, if there is one. */

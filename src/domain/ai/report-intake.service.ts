@@ -36,6 +36,7 @@ import {
   parseTool,
 } from './report-intake.prompt';
 import { ReportWordsService } from './report-words.service';
+import { KeyedLock } from './student-lock';
 import { InputStats, mergeInput } from '../reports/input-stats';
 import { UsageService } from './usage.service';
 
@@ -84,6 +85,7 @@ export type IntakeResult =
 @Injectable()
 export class ReportIntakeService {
   private readonly logger = new Logger(ReportIntakeService.name);
+  private readonly confirming = new KeyedLock();
 
   constructor(
     @Inject(LLM_PORT) private readonly llm: LlmPort,
@@ -145,7 +147,22 @@ export class ReportIntakeService {
    * undefined = the extracted list minus duplicates. Fewer words than `norms.minWordsPerReport`
    * is refused; an empty list is accepted and marked "без новых слов".
    */
-  async confirm(
+  confirm(
+    student: Student,
+    draftId: string,
+    chosen: NewWordInput[] | undefined,
+    now: Date,
+    timeZone: string,
+  ): Promise<IntakeResult> {
+    // One confirmation of a student at a time: a double tap or a client retry waits for the
+    // first one, then meets the daily limit instead of saving the report twice (the model
+    // call for typed words makes the gap between the checks and the save seconds long).
+    return this.confirming.run(student.id, () =>
+      this.confirmNow(student, draftId, chosen, now, timeZone),
+    );
+  }
+
+  private async confirmNow(
     student: Student,
     draftId: string,
     chosen: NewWordInput[] | undefined,
@@ -341,7 +358,8 @@ export class ReportIntakeService {
    * the list in the report: dictionary form, a translation by the context when none was typed,
    * the sentence of the retelling. They used to go into the dictionary exactly as typed
    * ("Soppose", "Safer"). One more forced-tool call, only when something was typed; a model
-   * outage or an answer that lost the typed words keeps them as typed — nothing is dropped.
+   * outage or an answer with fewer words than were typed keeps them all as typed — nothing is
+   * dropped.
    */
   private async polishTyped(
     student: Student,
@@ -361,7 +379,9 @@ export class ReportIntakeService {
       `${draft.text}\n\nNew words:\n${list}`,
     );
     const fresh = extracted.items.filter((i) => !known.has(lemmaOf(i.word)));
-    if (fresh.length === 0 || extracted.dropped > 0) return { inputs: chosen, draftWords };
+    // All or nothing: a typed word the model did not give back must not vanish silently.
+    if (fresh.length !== typed.length || extracted.dropped > 0)
+      return { inputs: chosen, draftWords };
     return {
       inputs: [
         ...chosen.filter((w) => !isTyped(w)),

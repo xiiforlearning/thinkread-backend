@@ -76,12 +76,13 @@ export class AdminNoReportController {
       listening: normDue(norms.listeningPerWeek, closed),
     };
 
-    // A student who registered after the week ended has nothing to answer for in it; the week
-    // before `norms.startsOn` is the grace week of the move — nobody is listed.
+    // Only those who were students for the whole week answer for it: someone who joined on
+    // Saturday did not "miss" Monday's window. The week before `norms.startsOn` is the grace
+    // week of the move — nobody is listed.
     const lastDay = new Date(bounds.to.getTime() - 1);
     const active = normsStarted(lastDay, tz)
       ? (await this.scope.visibleStudents(scope, [StudentStatus.ACTIVE])).filter(
-          (s) => s.registeredAt < bounds.to,
+          (s) => s.registeredAt < bounds.from,
         )
       : [];
     const ids = active.map((s) => s.id);

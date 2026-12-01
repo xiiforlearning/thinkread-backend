@@ -76,8 +76,9 @@ export class AdminOpsController {
   async remeasure(@CurrentPrincipal() principal: Principal): Promise<{ queued: number }> {
     this.scope.assertOwner(await this.scope.resolve(principal));
     const queued = Math.min(await this.reports.countUnmeasured(), 300);
-    if (queued > 0) this.possibleAi.remeasureLater(queued);
-    return { queued };
+    // Already running: nothing new is queued (the earlier run goes on).
+    const started = queued > 0 && this.possibleAi.remeasureLater(queued);
+    return { queued: started ? queued : 0 };
   }
 
   @Post('reminders/run')

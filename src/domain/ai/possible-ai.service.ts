@@ -83,6 +83,7 @@ const VOCAB_HISTORY = 40;
 @Injectable()
 export class PossibleAiService {
   private readonly logger = new Logger(PossibleAiService.name);
+  private remeasuring = false;
 
   constructor(
     @Inject(LLM_PORT) private readonly llm: LlmPort,
@@ -149,10 +150,17 @@ export class PossibleAiService {
   }
 
   /** Fire-and-forget backfill for the owner's button; progress = `ReportsService.countUnmeasured`. */
-  remeasureLater(limit: number): void {
+  remeasureLater(limit: number): boolean {
+    // One run at a time: a second click must not double the model spend.
+    if (this.remeasuring) return false;
+    this.remeasuring = true;
     void this.remeasure(limit)
       .then((n) => this.logger.log(`possible-ai: ${n} report(s) remeasured`))
-      .catch((err: Error) => this.logger.warn(`possible-ai: remeasure failed: ${err.message}`));
+      .catch((err: Error) => this.logger.warn(`possible-ai: remeasure failed: ${err.message}`))
+      .finally(() => {
+        this.remeasuring = false;
+      });
+    return true;
   }
 
   /** Null = too little prose to judge (§3.3: under `minWords` a report is not assessed). */
@@ -237,11 +245,12 @@ export class PossibleAiService {
   /** The report against the student's history: profile, groups, the card's details. */
   async assess(report: Report, student: Student, measured: Measurement): Promise<Assessment> {
     const cfg = globalConfig.ai.possibleAi;
-    const [earlier, owned] = await Promise.all([
+    const [earlier, owned, confirmed] = await Promise.all([
       this.reports.recentAny(student.id, report.createdAt ?? new Date(), VOCAB_HISTORY, report.id),
       this.words.ownedLemmas(student.id),
+      this.flags.confirmedAiReportIds(student.id),
     ]);
-    return this.assessWith(report, student, measured, earlier, owned, cfg.history);
+    return this.assessWith(report, student, measured, earlier, owned, cfg.history, confirmed);
   }
 
   /** `assess` on given history — no database; what the offline replay runs. */
@@ -253,9 +262,12 @@ export class PossibleAiService {
     earlier: readonly Report[],
     ownedLemmas: ReadonlySet<string>,
     history: number = globalConfig.ai.possibleAi.history,
+    /** Reports with a confirmed card: not "how he usually writes" — kept out of the profile. */
+    confirmed: ReadonlySet<string> = new Set(),
   ): Assessment {
     const profile = buildProfile(
       earlier
+        .filter((r) => !confirmed.has(r.id))
         .map((r) => r.aiMetrics)
         .filter(isMeasured)
         .slice(0, history),

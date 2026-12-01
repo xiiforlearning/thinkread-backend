@@ -4,6 +4,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsISO8601,
   IsIn,
   IsInt,
   IsObject,
@@ -28,10 +29,13 @@ export class OverviewQueryDto {
 /** ТЗ v3 §4: a presentation mark of the No report table. */
 export class PresentationDto {
   @IsIn(['assign', 'done']) action!: 'assign' | 'done';
-  /** Local day `YYYY-MM-DD`; default — today. */
-  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string;
+  /** Local day `YYYY-MM-DD` (a real date: 2026-02-31 is refused); default — today. */
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsISO8601({ strict: true }) date?: string;
   /** Monday of the week the presentation is for. */
-  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) weekStart?: string;
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsISO8601({ strict: true })
+  weekStart?: string;
 }
 
 export class StudentsQueryDto {
