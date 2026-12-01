@@ -151,13 +151,17 @@ export const globalConfig = {
         ADVANCED: 'C2',
         IELTS: 'C2',
       } as Record<string, string>,
-      /** What a student of the level usually writes like — the baseline without a profile. */
+      /**
+       * What a student of the level usually writes like — the baseline without a profile.
+       * Medians of the school's own reports (500 measured, 18.10–30.11.2026); IELTS had none
+       * yet and takes the Advanced numbers.
+       */
       levelNorms: {
-        PRE_INTERMEDIATE: { errorsPer100: 9, sentenceLen: 12, colloquial: 1.5 },
-        INTERMEDIATE: { errorsPer100: 8, sentenceLen: 13, colloquial: 1.5 },
-        UPPER_INTERMEDIATE: { errorsPer100: 6, sentenceLen: 14, colloquial: 1.5 },
-        ADVANCED: { errorsPer100: 5, sentenceLen: 15, colloquial: 1.5 },
-        IELTS: { errorsPer100: 5, sentenceLen: 15, colloquial: 1.5 },
+        PRE_INTERMEDIATE: { errorsPer100: 6.8, sentenceLen: 14.5, colloquial: 1.7 },
+        INTERMEDIATE: { errorsPer100: 7.4, sentenceLen: 14.5, colloquial: 1.1 },
+        UPPER_INTERMEDIATE: { errorsPer100: 6.2, sentenceLen: 15, colloquial: 1.6 },
+        ADVANCED: { errorsPer100: 5.6, sentenceLen: 13, colloquial: 2.2 },
+        IELTS: { errorsPer100: 5.6, sentenceLen: 13, colloquial: 2.2 },
       } as Record<string, { errorsPer100: number; sentenceLen: number; colloquial: number }>,
       style: {
         /** Group B: deviations from the profile by at least this many markers. */

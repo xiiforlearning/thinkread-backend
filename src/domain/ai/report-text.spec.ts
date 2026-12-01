@@ -70,4 +70,22 @@ describe('report text helpers', () => {
     expect(sentenceWith(text, 'to walk')).not.toBeNull();
     expect(sentenceWith(text, 'wand')).toBeNull();
   });
+
+  describe('proseOf with the word list on the same line', () => {
+    it('cuts the list off at a heading in the middle of a line', () => {
+      const text =
+        'Listened to a podcast about a vampire house, first pass 70%. It was about a man who came to an old house at night. New words:reveal-раскрывать,walnut-грецкий орех,descend-опускаться,novice-новичок';
+      const prose = proseOf(text);
+      expect(prose).toContain('an old house at night.');
+      expect(prose).not.toContain('walnut');
+      expect(prose).not.toContain('New words');
+    });
+
+    it('keeps a sentence that merely mentions new words', () => {
+      const prose = proseOf(
+        'I learned many new words from this long chapter about the old wizard school.',
+      );
+      expect(prose).toContain('new words from this long chapter');
+    });
+  });
 });
