@@ -235,6 +235,10 @@ rollout (hosting, the real bot, `AI_MODE=anthropic`) and polishing with the cust
   `ai_reason` words the reason in one sentence (rule-based fallback). The card is
   `FlagsService.upsertPossibleAi` (its own card, never merged), `details.possibleAi` carries
   groups, weight, numbers, the highlighted fragment, the words to ask about.
+- **Owner settings:** four of the thresholds are in `EDITABLE_SETTINGS` (Settings screen of
+  the dashboard, with ranges): `ai.possibleAi.weeklyLimit`, `aboveLevelWords`,
+  `style.minMarkers`, `errors.minDrop`. The rest stay in code. A change applies to reports
+  handed in after it; existing cards are not recomputed.
 - **Weekly limit:** `ai.possibleAi.weeklyLimit` (8) cards a week for the school.
   `FlagsService.overLimitIds()` keeps decided cards in place and gives the free places to NEW
   cards by `weight` (groups first, then how far each sign went); the rest are served with

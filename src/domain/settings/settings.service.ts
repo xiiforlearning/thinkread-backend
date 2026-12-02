@@ -36,6 +36,13 @@ export const EDITABLE_SETTINGS: Record<string, Rule> = {
   'input.blockPaste': { kind: 'bool' },
   'ai.spotCheckProbability': { kind: 'number', min: 0, max: 1 },
   'ai.dailyTokenLimitPerStudent': { kind: 'int', min: 1_000, max: 5_000_000 },
+  // Possible AI (ТЗ v3 §3.3): the four thresholds the teacher tunes for the proportion of true
+  // cards. The ranges keep a typo from flooding the list or switching the flag off; the other
+  // thresholds stay in code. A change applies to reports handed in after it.
+  'ai.possibleAi.weeklyLimit': { kind: 'int', min: 1, max: 50 },
+  'ai.possibleAi.aboveLevelWords': { kind: 'int', min: 1, max: 10 },
+  'ai.possibleAi.style.minMarkers': { kind: 'int', min: 1, max: 6 },
+  'ai.possibleAi.errors.minDrop': { kind: 'number', min: 0.5, max: 10 },
 };
 
 export interface SettingView {
