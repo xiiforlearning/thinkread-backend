@@ -475,6 +475,14 @@ Domain services never import telegraf. They depend on small interfaces —
 
 `BOT_LAUNCH=false` boots everything without polling (handlers registered, no `bot.launch()`).
 
+The polling is started by `BotLauncherService` (`infra/bot/services`), not by nestjs-telegraf
+(`launchOptions: false`): the module calls `bot.launch()` without awaiting it, so a rejection —
+Telegram not answering `getMe` at boot, or "409 Conflict" while the old container still polls
+during a deploy — was an unhandled one and killed the process with the REST API; on Railway
+the new container then crashed in a loop and never passed the health check. The launcher
+retries (3, 6, 9, 12, 15 s) and logs the reason without the error message (it carries the
+request URL with the bot token); the HTTP server stays up meanwhile.
+
 ## Architecture
 
 NestJS monolith with three layers:
