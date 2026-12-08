@@ -150,7 +150,17 @@ export const globalConfig = {
        * replay it is about five cards a week; the honest reports of the same students raise
        * none.
        */
-      clean: { maxErrors: 1, minWords: 50, minUsual: 4 },
+      clean: {
+        maxErrors: 1,
+        minWords: 50,
+        minUsual: 4,
+        /**
+         * A profile that is clean itself proves nothing: the reports may never have been the
+         * student's own. Such a student is compared with the level norm until the teacher
+         * decides once (dismissed = his own writing), at most one such card a week.
+         */
+        verifyOwn: true,
+      },
       /** Group C: this many words above the level that are new for the student. */
       aboveLevelWords: 3,
       /** A word counts as "above the level" from this CEFR level on. */

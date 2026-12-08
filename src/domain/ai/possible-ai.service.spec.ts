@@ -2,7 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { GroupLevel } from '../groups/level';
 import { Report, ReportType } from '../reports/report.entity';
 import { Student } from '../students/student.entity';
-import { AI_REASON_TOOL_NAME } from './ai-reason.prompt';
+import { AI_REASON_TOOL_NAME, CLEAN_PROFILE_REASON } from './ai-reason.prompt';
 import { LlmPort, LlmRequest } from './llm.port';
 import { Measured } from './possible-ai.rules';
 import { PossibleAiService } from './possible-ai.service';
@@ -100,7 +100,9 @@ function make(
   };
   const flags = {
     upsertPossibleAi: jest.fn().mockResolvedValue({ id: 'f1' }),
-    aiDecisions: jest.fn().mockResolvedValue({ confirmed: new Set<string>(), cleared: false }),
+    aiDecisions: jest
+      .fn()
+      .mockResolvedValue({ confirmed: new Set<string>(), cleared: false, pending: [] }),
   };
   const svc = new PossibleAiService(
     model,
@@ -276,7 +278,11 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
     const mixed = await svc.assess(report(POLISHED), student, measured as never);
     expect(mixed.profile.errorsPer100).toBe(2.8);
 
-    flags.aiDecisions.mockResolvedValue({ confirmed: new Set(['r0', 'r1', 'r2']), cleared: false });
+    flags.aiDecisions.mockResolvedValue({
+      confirmed: new Set(['r0', 'r1', 'r2']),
+      cleared: false,
+      pending: [],
+    });
     const own = await svc.assess(report(POLISHED), student, measured as never);
     // Only his own two reports are left: too few for a profile, the level norm is the base.
     expect(own.profile.basis).toBe('level');
@@ -299,8 +305,63 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
 
     // The teacher said "false alarm" on such a card: he writes clean himself.
     const cleared = make(answers, []);
-    cleared.flags.aiDecisions.mockResolvedValue({ confirmed: new Set<string>(), cleared: true });
+    cleared.flags.aiDecisions.mockResolvedValue({
+      confirmed: new Set<string>(),
+      cleared: true,
+      pending: [],
+    });
     await cleared.svc.check(report(OWN), student);
+    expect(cleared.flags.upsertPossibleAi).not.toHaveBeenCalled();
+  });
+
+  it('a student whose reports were always clean gets one card a week until the teacher decides', async () => {
+    const answers = {
+      [REPORT_ERRORS_TOOL_NAME]: { errors: [], tense: 'PAST', word_levels: [] },
+    };
+    // Five earlier reports, all nearly clean: the profile itself is "clean".
+    const history = earlier(5);
+    for (const r of history) r.aiMetrics = { ...usual(), errorsPer100: 0.6, errorCats: {} };
+    const first = make(answers, history);
+    const complete = jest.spyOn((first.svc as unknown as { llm: LlmPort }).llm, 'complete');
+    await first.svc.check(report(OWN), student);
+    expect(first.flags.upsertPossibleAi).toHaveBeenCalledTimes(1);
+    const call = first.flags.upsertPossibleAi.mock.calls[0][0];
+    expect(call.details.possibleAi.trigger).toBe('clean-profile');
+    expect(call.details.possibleAi.basis).toBe('profile');
+    expect(call.details.possibleAi.errors.level).toBeGreaterThanOrEqual(4);
+    // The sentence is fixed: one call measured the report, none worded the reason.
+    expect(call.reason).toBe(CLEAN_PROFILE_REASON);
+    expect(complete).toHaveBeenCalledTimes(1);
+
+    // A card of this week still waits: the next clean report adds no second one...
+    const waiting = make(answers, history);
+    const now = report(OWN);
+    waiting.flags.aiDecisions.mockResolvedValue({
+      confirmed: new Set<string>(),
+      cleared: false,
+      pending: [{ reportId: 'other', at: now.createdAt }],
+    });
+    await waiting.svc.check(now, student);
+    expect(waiting.flags.upsertPossibleAi).not.toHaveBeenCalled();
+
+    // ...a card left from an earlier week does not hold the student back for ever.
+    const old = make(answers, history);
+    old.flags.aiDecisions.mockResolvedValue({
+      confirmed: new Set<string>(),
+      cleared: false,
+      pending: [{ reportId: 'other', at: new Date(now.createdAt.getTime() - 14 * 86_400_000) }],
+    });
+    await old.svc.check(now, student);
+    expect(old.flags.upsertPossibleAi).toHaveBeenCalledTimes(1);
+
+    // "False alarm" once: clean is his own writing, the check is off for him.
+    const cleared = make(answers, history);
+    cleared.flags.aiDecisions.mockResolvedValue({
+      confirmed: new Set<string>(),
+      cleared: true,
+      pending: [],
+    });
+    await cleared.svc.check(now, student);
     expect(cleared.flags.upsertPossibleAi).not.toHaveBeenCalled();
   });
 

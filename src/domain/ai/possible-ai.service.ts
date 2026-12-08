@@ -12,6 +12,7 @@ import { Student } from '../students/student.entity';
 import { StudentsService } from '../students/students.service';
 import { baseForms, cefrOf, cefrRank } from '../words/cefr';
 import { LexiconService } from '../words/lexicon.service';
+import { weekStart } from '../norms/week';
 import { lemmaOf } from '../words/normalize';
 import { CefrLevel } from '../words/word.enums';
 import { WordsService } from '../words/words.service';
@@ -19,6 +20,7 @@ import {
   AI_REASON_SYSTEM_PROMPT,
   AI_REASON_TOOL,
   AI_REASON_TOOL_NAME,
+  CLEAN_PROFILE_REASON,
   reasonByRule,
 } from './ai-reason.prompt';
 import { LLM_PORT, LlmPort } from './llm.port';
@@ -27,6 +29,7 @@ import {
   candidateWords,
   isMeasured,
   judge,
+  levelNorm,
   Measured,
   pickFragment,
   Profile,
@@ -259,6 +262,12 @@ export class PossibleAiService {
       cfg.history,
       decisions.confirmed,
       decisions.cleared,
+      decisions.pending.some(
+        (p) =>
+          p.reportId !== report.id &&
+          weekStart(p.at, this.config.timezone) ===
+            weekStart(report.createdAt ?? new Date(), this.config.timezone),
+      ),
     );
   }
 
@@ -275,6 +284,8 @@ export class PossibleAiService {
     confirmed: ReadonlySet<string> = new Set(),
     /** The teacher dismissed a clean card and confirmed none: clean is this student's own. */
     cleared = false,
+    /** Another Possible AI card of the student waits for the teacher in this report's week. */
+    pending = false,
   ): Assessment {
     const profile = buildProfile(
       earlier
@@ -299,7 +310,11 @@ export class PossibleAiService {
       !used.has(word);
     const newAbove = (measured.metrics.aboveLevel ?? []).filter(isNew);
 
-    const verdict = judge(measured.metrics, newAbove, profile, { cleared });
+    const verdict = judge(measured.metrics, newAbove, profile, {
+      cleared,
+      pending,
+      levelUsual: levelNorm(student.level).errorsPer100,
+    });
     const details: PossibleAiDetails = {
       groups: verdict.groups,
       trigger: verdict.trigger ?? undefined,
@@ -318,6 +333,8 @@ export class PossibleAiService {
 
   /** One sentence for the card from the signs already found; the rule-based one on a failure. */
   async reason(student: Student, details: PossibleAiDetails): Promise<string> {
+    // Nothing to word: the report is like the student's others, the question is the profile.
+    if (details.trigger === 'clean-profile') return CLEAN_PROFILE_REASON;
     const facts = {
       groups: details.groups,
       clean: details.trigger === 'clean',

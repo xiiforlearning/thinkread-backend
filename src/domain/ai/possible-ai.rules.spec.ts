@@ -158,6 +158,47 @@ describe('Possible AI rules (ТЗ v3 §3)', () => {
     expect(judge(usual({ errorsPer100: 0, errorCats: {} }), [], strong).flagged).toBe(false);
   });
 
+  it('a profile that is clean itself is checked against the level norm until the teacher decides', () => {
+    // Every report so far is nearly clean: his own writing, or never his own — text cannot tell.
+    const own = buildProfile(
+      [0.4, 0.9, 1.2, 0.5, 2].map((e) => usual({ errorsPer100: e })),
+      'ADVANCED',
+    );
+    const level = { levelUsual: 5.6 };
+    const card = judge(usual({ errorsPer100: 0.5, errorCats: {} }), [], own, level);
+    expect(card.flagged).toBe(true);
+    expect(card.trigger).toBe('clean-profile');
+    expect(card.errors).toMatchObject({ now: 0.5, usual: 1, level: 5.6 });
+    // A real change against a usual that is not clean weighs more than an unchecked profile.
+    const changed = judge(
+      usual({ errorsPer100: 0.5, errorCats: {} }),
+      [],
+      buildProfile(five, 'ADVANCED'),
+      level,
+    );
+    expect(changed.trigger).toBe('clean');
+    expect(changed.weight).toBeGreaterThan(card.weight);
+
+    const clean = usual({ errorsPer100: 0.5, errorCats: {} });
+    // Dismissed once = his own writing: never again.
+    expect(judge(clean, [], own, { ...level, cleared: true }).flagged).toBe(false);
+    // One card a week: while one waits for the teacher, the next clean report adds none.
+    expect(judge(clean, [], own, { ...level, pending: true }).flagged).toBe(false);
+    // Not clean enough, or too short, is no card here either.
+    expect(judge(usual({ errorsPer100: 1.8, errorCats: {} }), [], own, level).flagged).toBe(false);
+    expect(
+      judge(usual({ errorsPer100: 0, errorCats: {}, words: 45 }), [], own, level).flagged,
+    ).toBe(false);
+    // The switch.
+    const cfg = globalConfig.ai.possibleAi.clean;
+    cfg.verifyOwn = false;
+    try {
+      expect(judge(clean, [], own, level).flagged).toBe(false);
+    } finally {
+      cfg.verifyOwn = true;
+    }
+  });
+
   it('a first report is judged against the level norm; a student the teacher cleared is not', () => {
     const level = buildProfile([], 'ADVANCED');
     const first = judge(usual({ errorsPer100: 0, errorCats: {} }), [], level);

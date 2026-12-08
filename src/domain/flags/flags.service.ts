@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
+import { IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { ErrorCode, ErrorLevel, ServiceCode } from '../../common/codes';
 import { AppError } from '../../common/errors';
 import { globalConfig } from '../../config/global.config';
@@ -146,15 +146,15 @@ export class FlagsService {
    * the student's usual, and the flag stops firing for exactly the student it is about).
    * `cleared`: a clean card was dismissed and none confirmed — clean is how this student
    * writes, the level norm must not flag him again.
+   * `pending`: cards that still wait for a decision — a student whose profile is being
+   * verified gets one such card a week, not one per report.
    */
-  async aiDecisions(studentId: string): Promise<{ confirmed: Set<string>; cleared: boolean }> {
-    const rows = await this.flags.find({
-      where: {
-        studentId,
-        kind: FlagKind.POSSIBLE_AI,
-        status: In([FlagStatus.CONFIRMED, FlagStatus.DISMISSED]),
-      },
-    });
+  async aiDecisions(studentId: string): Promise<{
+    confirmed: Set<string>;
+    cleared: boolean;
+    pending: Array<{ reportId: string | null; at: Date }>;
+  }> {
+    const rows = await this.flags.find({ where: { studentId, kind: FlagKind.POSSIBLE_AI } });
     const confirmed = new Set(
       rows
         .filter((r) => r.status === FlagStatus.CONFIRMED)
@@ -162,9 +162,17 @@ export class FlagsService {
         .filter((id): id is string => id !== null),
     );
     const dismissedClean = rows.some(
-      (r) => r.status === FlagStatus.DISMISSED && r.details?.possibleAi?.trigger === 'clean',
+      (r) =>
+        r.status === FlagStatus.DISMISSED &&
+        ['clean', 'clean-profile'].includes(r.details?.possibleAi?.trigger ?? ''),
     );
-    return { confirmed, cleared: dismissedClean && confirmed.size === 0 };
+    return {
+      confirmed,
+      cleared: dismissedClean && confirmed.size === 0,
+      pending: rows
+        .filter((r) => r.status === FlagStatus.NEW)
+        .map((r) => ({ reportId: r.reportId, at: r.createdAt })),
+    };
   }
 
   /** The Possible AI card of a report, if there is one. */

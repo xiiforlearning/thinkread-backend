@@ -278,7 +278,11 @@ describe('FlagsService', () => {
     Object.assign(flags, {
       find: jest.fn().mockResolvedValue([card('r1', FlagStatus.DISMISSED, 'clean')]),
     });
-    expect(await svc.aiDecisions('s1')).toEqual({ confirmed: new Set(), cleared: true });
+    expect(await svc.aiDecisions('s1')).toEqual({
+      confirmed: new Set(),
+      cleared: true,
+      pending: [],
+    });
 
     // A dismissed two-groups card says nothing about how clean he writes.
     Object.assign(flags, {
@@ -295,6 +299,27 @@ describe('FlagsService', () => {
           card('r2', FlagStatus.CONFIRMED, 'clean'),
         ]),
     });
-    expect(await svc.aiDecisions('s1')).toEqual({ confirmed: new Set(['r2']), cleared: false });
+    expect(await svc.aiDecisions('s1')).toEqual({
+      confirmed: new Set(['r2']),
+      cleared: false,
+      pending: [],
+    });
+
+    // A dismissed "clean profile" card clears the student the same way; a card that still
+    // waits for the teacher is reported, so the next clean report of the week adds no other.
+    const at = new Date('2026-12-09T10:00:00Z');
+    Object.assign(flags, {
+      find: jest
+        .fn()
+        .mockResolvedValue([
+          card('r1', FlagStatus.DISMISSED, 'clean-profile'),
+          { ...card('r3', FlagStatus.NEW, 'clean-profile'), createdAt: at },
+        ]),
+    });
+    expect(await svc.aiDecisions('s1')).toEqual({
+      confirmed: new Set(),
+      cleared: true,
+      pending: [{ reportId: 'r3', at }],
+    });
   });
 });

@@ -49,11 +49,21 @@ function round1(x: number): number {
  * `minHistory` of them the comparison goes against the level's norm, and the flag then needs
  * all three groups.
  */
+/** What students of this level usually write like — the yardstick while there is no profile. */
+export function levelNorm(level: string | null): {
+  errorsPer100: number;
+  sentenceLen: number;
+  colloquial: number;
+} {
+  const norms = globalConfig.ai.possibleAi.levelNorms;
+  return norms[level ?? ''] ?? norms.INTERMEDIATE;
+}
+
 export function buildProfile(history: readonly Measured[], level: string | null): Profile {
   const cfg = globalConfig.ai.possibleAi;
   const last = history.slice(0, cfg.history);
   if (last.length < cfg.minHistory) {
-    const norm = cfg.levelNorms[level ?? ''] ?? cfg.levelNorms.INTERMEDIATE;
+    const norm = levelNorm(level);
     return {
       basis: 'level',
       reports: last.length,
@@ -153,11 +163,15 @@ export function styleMarkers(now: Measured, profile: Profile): StyleMarker[] {
 
 export interface Verdict {
   flagged: boolean;
-  /** What made the card: two groups of three, or a very clean report alone. */
-  trigger: 'groups' | 'clean' | null;
+  /**
+   * What made the card: two groups of three; a very clean report against a usual that is not
+   * clean; or a very clean report of a student whose own reports have always been clean and
+   * whom the teacher has not checked yet (`clean-profile`).
+   */
+  trigger: 'groups' | 'clean' | 'clean-profile' | null;
   groups: Array<'A' | 'B' | 'C'>;
   weight: number;
-  errors: { now: number; usual: number; typicalGone: string[] };
+  errors: { now: number; usual: number; typicalGone: string[]; level?: number };
   markers: StyleMarker[];
   /** Above-level words that are new for the student. */
   aboveLevel: string[];
@@ -178,6 +192,10 @@ export function judge(
      * writes. Until a profile says so by itself, the level norm must not flag him again.
      */
     cleared?: boolean;
+    /** Errors per 100 words usual for the student's level (`levelNorm`). */
+    levelUsual?: number;
+    /** A Possible AI card of this student already waits for the teacher this week. */
+    pending?: boolean;
   } = {},
 ): Verdict {
   const cfg = globalConfig.ai.possibleAi;
@@ -198,11 +216,21 @@ export function judge(
   if (c) groups.push('C');
   const needed = profile.basis === 'level' ? 3 : cfg.minGroups;
   // A very clean report against a usual (or a level) that is not clean — a card by itself.
+  const cleanText = now.words >= cfg.clean.minWords && now.errorsPer100 <= cfg.clean.maxErrors;
   const clean =
-    !(opts.cleared && profile.basis === 'level') &&
-    now.words >= cfg.clean.minWords &&
-    now.errorsPer100 <= cfg.clean.maxErrors &&
-    usual >= cfg.clean.minUsual;
+    cleanText && usual >= cfg.clean.minUsual && !(opts.cleared && profile.basis === 'level');
+  // The student's own reports have always been this clean — which is also what a student who
+  // never wrote them himself looks like. Text cannot tell the two apart, so the level norm is
+  // the yardstick until the teacher has looked once: a dismissed card clears the student for
+  // good, a confirmed one keeps the check on. One such card a week, so they do not pile up.
+  const cleanProfile =
+    cfg.clean.verifyOwn &&
+    cleanText &&
+    profile.basis === 'profile' &&
+    usual < cfg.clean.minUsual &&
+    (opts.levelUsual ?? 0) >= cfg.clean.minUsual &&
+    !opts.cleared &&
+    !opts.pending;
   const byGroups = groups.length >= needed;
 
   // The groups first; inside the same number of groups — how far each sign went.
@@ -211,13 +239,20 @@ export function judge(
     (b ? Math.min(markers.length, 5) * 0.6 : 0) +
     (c ? Math.min(aboveLevel.length, 8) * 0.375 : 0) +
     // Among clean reports a long one is the stronger: one clean sentence proves little.
-    (clean ? Math.min(now.words, 300) / 100 : 0);
+    (clean ? Math.min(now.words, 300) / 100 : 0) +
+    // A change against the student's own usual weighs more than a profile nobody checked.
+    (cleanProfile ? Math.min(now.words, 300) / 200 : 0);
   return {
-    flagged: byGroups || clean,
-    trigger: byGroups ? 'groups' : clean ? 'clean' : null,
+    flagged: byGroups || clean || cleanProfile,
+    trigger: byGroups ? 'groups' : clean ? 'clean' : cleanProfile ? 'clean-profile' : null,
     groups,
     weight: Math.round((groups.length * 10 + strength) * 100) / 100,
-    errors: { now: now.errorsPer100, usual, typicalGone: a ? typicalGone : [] },
+    errors: {
+      now: now.errorsPer100,
+      usual,
+      typicalGone: a ? typicalGone : [],
+      ...(cleanProfile && !byGroups && !clean ? { level: opts.levelUsual } : {}),
+    },
     markers,
     aboveLevel,
   };

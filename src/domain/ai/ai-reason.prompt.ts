@@ -48,6 +48,10 @@ const MARKER_TEXT: Record<string, string> = {
 };
 
 /** The same sentence by code — the fake adapter's answer and the fallback when the model fails. */
+/** The card of a student whose own reports have always been clean (`clean-profile`). */
+export const CLEAN_PROFILE_REASON =
+  'Текст почти без ошибок, и так во всех его отчётах. Проверьте один раз в классе: если он пишет так сам, отметьте ложную тревогу, и проверка для него отключится.';
+
 export function reasonByRule(facts: {
   groups: string[];
   /** The card was made by a very clean report alone. */

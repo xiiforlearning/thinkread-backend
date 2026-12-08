@@ -245,7 +245,16 @@ rollout (hosting, the real bot, `AI_MODE=anthropic`) and polishing with the cust
   (`FlagsService.aiDecisions`): a CONFIRMED report is left out of the profile, so the
   student's "usual" does not become clean; a DISMISSED clean card with nothing confirmed
   means clean is the student's own writing — the level norm does not flag him again
-  (`judge(..., { cleared })`). What text alone cannot catch (a retyped text with typos, a
+  (`judge(..., { cleared })`). **A profile that is clean itself (09.12.2026):** the profile is
+  the last reports whatever they are, so a student who never wrote them himself has "clean"
+  as his usual and would never be flagged. `ai.possibleAi.clean.verifyOwn`: when the own
+  profile is under `clean.minUsual`, a very clean report is compared with the level norm
+  (`levelNorm()`) — `Verdict.trigger = 'clean-profile'`, fixed reason `CLEAN_PROFILE_REASON`
+  (no model call), `details.possibleAi.errors.level`. The teacher looks once in class:
+  DISMISSED clears the student for good (`cleared`), CONFIRMED keeps the check on; while a
+  card of the student waits for a decision no second one is raised in the same week
+  (`aiDecisions().pending`). On the replay: 5 students in 5 weeks, 5–12 cards, two of them
+  the teacher's confirmed cases. What text alone cannot catch (a retyped text with typos, a
   made-up word list, a report under 40 words) needs the class sample of §3.7 — not built yet.
 - **Owner settings:** five of the thresholds are in `EDITABLE_SETTINGS` (Settings screen of
   the dashboard, with ranges): `ai.possibleAi.weeklyLimit`, `aboveLevelWords`,
