@@ -102,9 +102,12 @@ function make(
   };
   const flags = {
     upsertPossibleAi: jest.fn().mockResolvedValue({ id: 'f1' }),
-    aiDecisions: jest
-      .fn()
-      .mockResolvedValue({ confirmed: new Set<string>(), cleared: false, pending: [] }),
+    aiDecisions: jest.fn().mockResolvedValue({
+      confirmed: new Set<string>(),
+      cleared: false,
+      raised: [],
+      sampleCleared: [],
+    }),
   };
   const samples = {
     latestFor: jest.fn().mockResolvedValue(null),
@@ -288,7 +291,8 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
     flags.aiDecisions.mockResolvedValue({
       confirmed: new Set(['r0', 'r1', 'r2']),
       cleared: false,
-      pending: [],
+      raised: [],
+      sampleCleared: [],
     });
     const own = await svc.assess(report(POLISHED), student, measured as never);
     // Only his own two reports are left: too few for a profile, the level norm is the base.
@@ -315,7 +319,8 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
     cleared.flags.aiDecisions.mockResolvedValue({
       confirmed: new Set<string>(),
       cleared: true,
-      pending: [],
+      raised: [],
+      sampleCleared: [],
     });
     await cleared.svc.check(report(OWN), student);
     expect(cleared.flags.upsertPossibleAi).not.toHaveBeenCalled();
@@ -346,7 +351,8 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
     waiting.flags.aiDecisions.mockResolvedValue({
       confirmed: new Set<string>(),
       cleared: false,
-      pending: [{ reportId: 'other', at: now.createdAt }],
+      raised: [{ reportId: 'other', at: now.createdAt }],
+      sampleCleared: [],
     });
     await waiting.svc.check(now, student);
     expect(waiting.flags.upsertPossibleAi).not.toHaveBeenCalled();
@@ -356,7 +362,8 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
     old.flags.aiDecisions.mockResolvedValue({
       confirmed: new Set<string>(),
       cleared: false,
-      pending: [{ reportId: 'other', at: new Date(now.createdAt.getTime() - 14 * 86_400_000) }],
+      raised: [{ reportId: 'other', at: new Date(now.createdAt.getTime() - 14 * 86_400_000) }],
+      sampleCleared: [],
     });
     await old.svc.check(now, student);
     expect(old.flags.upsertPossibleAi).toHaveBeenCalledTimes(1);
@@ -366,7 +373,8 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
     cleared.flags.aiDecisions.mockResolvedValue({
       confirmed: new Set<string>(),
       cleared: true,
-      pending: [],
+      raised: [],
+      sampleCleared: [],
     });
     await cleared.svc.check(now, student);
     expect(cleared.flags.upsertPossibleAi).not.toHaveBeenCalled();
@@ -398,8 +406,8 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
       words: usual().words,
       errorsPer100: 12.1,
     });
-    // The usual is lifted to half of the class rate; the sentence is fixed, no second call.
-    expect(call.details.possibleAi.errors.usual).toBe(6.1);
+    // The usual stays the reports' own: the class rate is shown next to it, not mixed in.
+    expect(call.details.possibleAi.errors.usual).toBe(0.6);
     expect(call.reason).toContain('12,1 на 100 слов');
     expect(complete).toHaveBeenCalledTimes(1);
 
@@ -412,6 +420,31 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
     expect(old.flags.upsertPossibleAi.mock.calls[0][0].details.possibleAi.trigger).toBe(
       'clean-profile',
     );
+
+    // "False alarm" on a card made with this sample: he does write clean at home — off.
+    const dismissed = make(answers, history);
+    dismissed.samples.latestFor.mockResolvedValue(sample);
+    dismissed.flags.aiDecisions.mockResolvedValue({
+      confirmed: new Set<string>(),
+      cleared: false,
+      raised: [],
+      sampleCleared: ['2026-11-20'],
+    });
+    await dismissed.svc.check(report(OWN), student);
+    expect(dismissed.flags.upsertPossibleAi).not.toHaveBeenCalled();
+
+    // One card a week, decided or not: a second clean report of the week adds none.
+    const again = make(answers, history);
+    again.samples.latestFor.mockResolvedValue(sample);
+    const second = report(OWN);
+    again.flags.aiDecisions.mockResolvedValue({
+      confirmed: new Set<string>(),
+      cleared: false,
+      raised: [{ reportId: 'other', at: second.createdAt }],
+      sampleCleared: [],
+    });
+    await again.svc.check(second, student);
+    expect(again.flags.upsertPossibleAi).not.toHaveBeenCalled();
 
     // A clean sample: he writes like this in class too — no card at all.
     const clean = make(answers, history);

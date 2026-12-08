@@ -483,6 +483,13 @@ export function reportErrors(text: string): Record<string, unknown> {
 }
 
 /** `ai_reason` without a model: the rule-based sentence. */
+/** `sample_transcript`: the fake adapter cannot see the photo — a text that says so. */
+export function sampleTranscript(): Record<string, unknown> {
+  return {
+    text: 'Fake AI cannot read the photo. Yesterday we was read a story about a boy who live near the forest. Every day he go there with his dog and one day they find a old house. Nobody lives in it, but the door is open and they decides to look [?].',
+  };
+}
+
 export function aiReason(text: string): Record<string, unknown> {
   try {
     const facts = JSON.parse(text) as Parameters<typeof reasonByRule>[0];

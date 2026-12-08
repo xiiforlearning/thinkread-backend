@@ -74,6 +74,14 @@ export class AppConfigService {
     return this.config.get<string>('AI_MODEL_AUTHENTICITY') ?? this.aiModelDialog;
   }
 
+  /**
+   * Model that reads a photo of a class sample (§3.7); defaults to the authenticity model.
+   * It must accept images and a forced tool; handwriting is where a stronger model pays off.
+   */
+  get aiModelTranscribe(): string {
+    return this.config.get<string>('AI_MODEL_TRANSCRIBE') ?? this.aiModelAuthenticity;
+  }
+
   /** `BOT_LAUNCH=false` boots the app without Telegram polling (boot checks, CI, API-only runs). */
   get botLaunch(): boolean {
     return (this.config.get<string>('BOT_LAUNCH') ?? 'true').toLowerCase() !== 'false';

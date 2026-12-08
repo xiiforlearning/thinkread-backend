@@ -10,6 +10,7 @@ import { REPORT_WORDS_SYSTEM_PROMPT, REPORT_WORDS_TOOL } from './report-words.pr
 import { SENTENCE_SYSTEM_PROMPT, SENTENCE_TOOL } from './sentence-check.prompt';
 import {
   aiReason,
+  sampleTranscript,
   enrich,
   fillSchema,
   gradeSentence,
@@ -25,6 +26,10 @@ import {
   teacherReply,
   verdict,
 } from './simulate';
+import {
+  SAMPLE_TRANSCRIPT_SYSTEM_PROMPT,
+  SAMPLE_TRANSCRIPT_TOOL,
+} from './sample-transcript.prompt';
 import { SCHOOL_CHAT_SYSTEM_PROMPT, SCHOOL_REPLY_TOOL } from './school-chat.prompt';
 import { SPOT_CHECK_SYSTEM_PROMPT, SPOT_CHECK_TOOL } from './spot-check.prompt';
 import { TEACHER_CHAT_SYSTEM_PROMPT, TEACHER_REPLY_TOOL } from './teacher-chat.prompt';
@@ -132,6 +137,17 @@ export const AI_SKILLS: AiSkill[] = [
     example:
       '{"groups":["A","C"],"errors":{"now":0.9,"usual":7.4,"typicalGone":["ARTICLE","TENSE"]},"aboveLevel":["seemingly","pivotal","underscores"],"style":[{"id":"NO_COLLOQUIAL"}]}',
     simulate: aiReason,
+  },
+  {
+    name: 'sample_transcript',
+    title: 'Расшифровка эталона с фото',
+    purpose: AiPurpose.AUTHENTICITY,
+    description:
+      'SampleTranscriptService.transcribe (ТЗ v3 §3.7, версия 2): фото листа, написанного в классе → текст студента буква в букву, со всеми ошибками; нечитаемое слово — [?]. Ничего не исправляет и не сохраняет: учитель сверяет текст с листом и сохраняет эталон сам. На вход идёт изображение, поэтому в `pnpm ai:skill` и в заглушке фото не читается.',
+    system: SAMPLE_TRANSCRIPT_SYSTEM_PROMPT,
+    tool: SAMPLE_TRANSCRIPT_TOOL,
+    example: 'Расшифруй текст студента с этого листа дословно.',
+    simulate: sampleTranscript,
   },
   {
     name: 'spot_check_grade',

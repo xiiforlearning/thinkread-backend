@@ -67,9 +67,9 @@ export function levelNorm(level: string | null): {
 /**
  * The student's usual from the last measured reports and, when there is one, the class sample.
  * The sample is the only text that is certainly his own (§3.7): it weighs as several reports
- * in the style, its errors become typical ones, and the usual error rate cannot fall below a
- * share of what he makes in class — so reports that were never his cannot make "clean" his
- * norm. With a sample there is a profile from the first report on.
+ * in the style and its errors become typical ones; the error rate stays the reports' own
+ * (the class rate is compared only in `judge`, as the strong signal). With a sample there is
+ * a profile from the first report on.
  */
 export function buildProfile(
   history: readonly Measured[],
@@ -119,14 +119,9 @@ export function buildProfile(
   return {
     basis: 'profile',
     reports: last.length,
-    // The rate itself is not compared with the class one (shorter text, stress): the sample
-    // only sets a floor under the usual of the reports.
-    errorsPer100: round1(
-      Math.max(
-        avg(last.map((m) => m.errorsPer100)),
-        sample ? sample.errorsPer100 * cfg.sample.errorsShare : 0,
-      ),
-    ),
+    // The reports alone: the class rate is not mixed in (shorter text, stress — §3.7), or a
+    // report like all his others would read as a drop. Zero when there are no reports yet.
+    errorsPer100: round1(avg(last.map((m) => m.errorsPer100))),
     typical,
     mechanicsPer100: mean((m) => m.mechanicsPer100 ?? 0),
     sentenceLen: mean((m) => m.style.sentenceLen),
@@ -266,8 +261,17 @@ export function judge(
     cleared?: boolean;
     /** Errors per 100 words usual for the student's level (`levelNorm`). */
     levelUsual?: number;
-    /** A Possible AI card of this student already waits for the teacher this week. */
+    /**
+     * Another Possible AI card of this student was already raised this week, whatever was
+     * decided on it: the checks that repeat by nature (`clean-profile`, `sample`) give one
+     * card a week, not one per report.
+     */
     pending?: boolean;
+    /**
+     * The teacher dismissed a `sample` card made with this very sample: he does write clean
+     * at home. The signal stays off until a newer sample is entered.
+     */
+    sampleCleared?: boolean;
   } = {},
 ): Verdict {
   const cfg = globalConfig.ai.possibleAi;
@@ -296,9 +300,14 @@ export function judge(
   // the yardstick until the teacher has looked once: a dismissed card clears the student for
   // good, a confirmed one keeps the check on. One such card a week, so they do not pile up.
   // §3.7, the strong signal: he makes errors when he writes in class and none in the report.
-  // A measured text of his own outweighs an earlier "false alarm", so `cleared` is not asked.
+  // A measured text of his own outweighs an earlier "false alarm" on a clean card, so
+  // `cleared` is not asked; a "false alarm" on a card made with this sample is (`sampleCleared`).
   const sampleGap =
-    cleanText && profile.sample !== null && profile.sample.errorsPer100 >= cfg.sample.minErrors;
+    cleanText &&
+    profile.sample !== null &&
+    profile.sample.errorsPer100 >= cfg.sample.minErrors &&
+    !opts.sampleCleared &&
+    !opts.pending;
   const cleanProfile =
     cfg.clean.verifyOwn &&
     // A class sample is the check itself: with one there is nothing left to verify.
@@ -320,8 +329,9 @@ export function judge(
     (clean ? Math.min(now.words, 300) / 100 : 0) +
     // A change against the student's own usual weighs more than a profile nobody checked.
     (cleanProfile ? Math.min(now.words, 300) / 200 : 0) +
-    // The class sample is the strongest single sign: above any card without one.
-    (sampleGap ? 15 : 0);
+    // The class sample is the strongest single sign: alone it ranks with two groups, above
+    // every clean card; a longer clean report is the stronger one.
+    (sampleGap ? 20 + Math.min(now.words, 300) / 100 : 0);
   return {
     flagged: byGroups || clean || cleanProfile || sampleGap,
     trigger: sampleGap

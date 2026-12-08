@@ -163,16 +163,16 @@ export const globalConfig = {
       },
       /**
        * The class sample (§3.7): a text written in front of the teacher. `weight` — it counts
-       * as this many reports in the style of the profile; `errorsShare` — the student's usual
-       * cannot be below this share of the errors he makes in class (class writing is shorter
-       * and under stress, so the rate itself is not compared); `minErrors` — "makes errors in
-       * class, none in the report" starts from this rate in the sample; after `maxAgeDays` a
+       * as this many reports in the style of the profile. The error rate of the sample is not
+       * mixed into the usual of the reports (class writing is shorter and under stress); the
+       * one comparison the spec allows is the strong signal: `minErrors` — "makes errors in
+       * class, none in the report" starts from this rate in the sample. After `maxAgeDays` a
        * sample no longer sets the norm (students grow) and a new one is asked for. `runs` —
        * a sample sets the norm for months and is short, where one measurement wobbles (the
        * same 66 words came out as 7.6 and 12.1 errors per 100): it is measured this many
        * times and the middle result is kept.
        */
-      sample: { weight: 3, errorsShare: 0.5, minErrors: 4, maxAgeDays: 120, runs: 3 },
+      sample: { weight: 3, minErrors: 4, maxAgeDays: 120, runs: 3 },
       /** Group C: this many words above the level that are new for the student. */
       aboveLevelWords: 3,
       /** A word counts as "above the level" from this CEFR level on. */

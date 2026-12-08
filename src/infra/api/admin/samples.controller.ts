@@ -4,18 +4,25 @@ import {
   Delete,
   Get,
   HttpCode,
+  Logger,
   Param,
   ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { ErrorCode, ErrorLevel, ServiceCode } from '../../../common/codes';
 import { AppError } from '../../../common/errors';
 import { AppConfigService } from '../../../config/config.service';
 import { AdminRole } from '../../../domain/admins/admin.entity';
 import { PossibleAiService } from '../../../domain/ai/possible-ai.service';
+import {
+  SampleTranscriptResult,
+  SampleTranscriptService,
+} from '../../../domain/ai/sample-transcript.service';
 import { ClassSample } from '../../../domain/flags/class-sample.entity';
+import { FlagsService } from '../../../domain/flags/flags.service';
 import { ClassSamplesService } from '../../../domain/flags/class-samples.service';
 import { groupTitle } from '../../../domain/groups/group.entity';
 import { localDay } from '../../../domain/norms/week';
@@ -24,7 +31,7 @@ import { StudentStatus } from '../../../domain/students/student.enums';
 import { StudentsService } from '../../../domain/students/students.service';
 import { JwtAuthGuard } from '../auth/guards';
 import { CurrentPrincipal, Principal, Roles } from '../auth/principal';
-import { ClassSampleDto } from './dto';
+import { ClassSampleDto, TranscribeSampleDto } from './dto';
 import { AdminScopeService } from './scope';
 import { classSampleView, GroupRef, studentRef } from './serializers';
 
@@ -45,14 +52,19 @@ export class AdminSamplesController {
     private readonly students: StudentsService,
     private readonly samples: ClassSamplesService,
     private readonly possibleAi: PossibleAiService,
+    private readonly transcripts: SampleTranscriptService,
+    private readonly flags: FlagsService,
   ) {}
+
+  private readonly logger = new Logger(AdminSamplesController.name);
 
   /** One model call, as for a report; a failure leaves the sample unmeasured ("Measure" retries). */
   private async measure(sample: ClassSample, student: Student): Promise<ClassSample> {
     try {
       await this.possibleAi.measureSample(sample, student);
-    } catch {
-      // The sample is saved either way; the view says "not measured".
+    } catch (err) {
+      // The sample is saved either way; the view says "not measured". Never the text.
+      this.logger.warn(`class sample ${sample.id} was not measured: ${String(err).slice(0, 200)}`);
     }
     return this.samples.getById(sample.id);
   }
@@ -85,7 +97,7 @@ export class AdminSamplesController {
         return {
           student: studentRef(s, refsOf(s.id)),
           need: n.need,
-          /** The sample he has, when it is too old or was never measured. */
+          /** The sample he has, when it is too old to set the norm. */
           sample: n.sample ? classSampleView(n.sample, now) : null,
         };
       })
@@ -110,6 +122,7 @@ export class AdminSamplesController {
   }
 
   @Post('students/:id/samples')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({
     summary:
       'Add a class sample (text as written, the day, a note); it is measured like a report right away',
@@ -134,7 +147,8 @@ export class AdminSamplesController {
     }
     const sample = await this.samples.add({
       studentId: student.id,
-      text: dto.text.trim(),
+      // A NUL byte is valid JSON and invalid in Postgres `text`: the failed INSERT would log it.
+      text: dto.text.split('\u0000').join('').trim(),
       writtenOn,
       note: dto.note?.trim() || null,
       addedBy: principal.telegramUserId,
@@ -142,7 +156,28 @@ export class AdminSamplesController {
     return classSampleView(await this.measure(sample, student), new Date());
   }
 
+  @Post('students/:id/samples/transcribe')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Read a photo of the sheet word for word (mistakes kept, unreadable words as [?]); nothing is saved — the teacher checks the text and adds the sample',
+  })
+  async transcribe(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: TranscribeSampleDto,
+  ): Promise<SampleTranscriptResult> {
+    const scope = await this.scope.resolve(principal);
+    const student = await this.scope.student(scope, id);
+    return this.transcripts.transcribe(student.id, {
+      mediaType: dto.mediaType,
+      base64: dto.image,
+    });
+  }
+
   @Post('samples/:id/measure')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: 'Measure a sample again (the model was not reached the first time)' })
   async remeasure(
     @CurrentPrincipal() principal: Principal,
@@ -165,6 +200,7 @@ export class AdminSamplesController {
     const sample = await this.samples.getById(id);
     await this.scope.student(scope, sample.studentId);
     await this.samples.remove(sample.id);
+    await this.flags.dismissSampleCards(sample.studentId, sample.writtenOn);
     return { removed: true };
   }
 }

@@ -355,12 +355,13 @@ export class PossibleAiService {
       cfg.history,
       decisions.confirmed,
       decisions.cleared,
-      decisions.pending.some(
+      decisions.raised.some(
         (p) =>
           p.reportId !== report.id &&
           weekStart(p.at, this.config.timezone) === weekStart(at, this.config.timezone),
       ),
       sample,
+      !!sample && decisions.sampleCleared.includes(sample.writtenOn),
     );
   }
 
@@ -377,10 +378,12 @@ export class PossibleAiService {
     confirmed: ReadonlySet<string> = new Set(),
     /** The teacher dismissed a clean card and confirmed none: clean is this student's own. */
     cleared = false,
-    /** Another Possible AI card of the student waits for the teacher in this report's week. */
+    /** Another Possible AI card of the student was already raised in this report's week. */
     pending = false,
     /** The class sample to lean on (measured, fresh); null = the reports alone. */
     sample: ClassSample | null = null,
+    /** The teacher dismissed a `sample` card made with this sample. */
+    sampleCleared = false,
   ): Assessment {
     const sampleMetrics = sample && isMeasured(sample.metrics) ? sample.metrics : null;
     const profile = buildProfile(
@@ -412,6 +415,7 @@ export class PossibleAiService {
     const verdict = judge(measured.metrics, newAbove, profile, {
       cleared,
       pending,
+      sampleCleared,
       levelUsual: levelNorm(student.level).errorsPer100,
     });
     const details: PossibleAiDetails = {

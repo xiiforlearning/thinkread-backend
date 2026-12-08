@@ -281,7 +281,8 @@ describe('FlagsService', () => {
     expect(await svc.aiDecisions('s1')).toEqual({
       confirmed: new Set(),
       cleared: true,
-      pending: [],
+      raised: [{ reportId: 'r1', at: undefined }],
+      sampleCleared: [],
     });
 
     // A dismissed two-groups card says nothing about how clean he writes.
@@ -299,27 +300,80 @@ describe('FlagsService', () => {
           card('r2', FlagStatus.CONFIRMED, 'clean'),
         ]),
     });
-    expect(await svc.aiDecisions('s1')).toEqual({
+    expect(await svc.aiDecisions('s1')).toMatchObject({
       confirmed: new Set(['r2']),
       cleared: false,
-      pending: [],
     });
 
-    // A dismissed "clean profile" card clears the student the same way; a card that still
-    // waits for the teacher is reported, so the next clean report of the week adds no other.
+    // A dismissed "clean profile" card clears the student the same way. Every card is
+    // reported with its day, decided or not: one card a week does not depend on how fast
+    // the teacher decides.
     const at = new Date('2026-12-09T10:00:00Z');
     Object.assign(flags, {
-      find: jest
-        .fn()
-        .mockResolvedValue([
-          card('r1', FlagStatus.DISMISSED, 'clean-profile'),
-          { ...card('r3', FlagStatus.NEW, 'clean-profile'), createdAt: at },
-        ]),
+      find: jest.fn().mockResolvedValue([
+        { ...card('r1', FlagStatus.DISMISSED, 'clean-profile'), createdAt: at },
+        { ...card('r3', FlagStatus.NEW, 'clean-profile'), createdAt: at },
+      ]),
     });
     expect(await svc.aiDecisions('s1')).toEqual({
       confirmed: new Set(),
       cleared: true,
-      pending: [{ reportId: 'r3', at }],
+      raised: [
+        { reportId: 'r1', at },
+        { reportId: 'r3', at },
+      ],
+      sampleCleared: [],
     });
+  });
+
+  it('a dismissed "not as in class" card switches the signal off for that sample only', async () => {
+    const { svc, flags } = make();
+    const card = (
+      reportId: string,
+      status: FlagStatus,
+      writtenOn: string,
+    ): Record<string, unknown> => ({
+      id: reportId,
+      reportId,
+      status,
+      details: { possibleAi: { trigger: 'sample', sample: { writtenOn } } },
+    });
+    Object.assign(flags, {
+      find: jest.fn().mockResolvedValue([
+        card('r1', FlagStatus.DISMISSED, '2026-11-20'),
+        // With the earlier sample one card was confirmed: a later dismissal does not undo it.
+        card('r2', FlagStatus.DISMISSED, '2026-09-01'),
+        card('r3', FlagStatus.CONFIRMED, '2026-09-01'),
+      ]),
+    });
+    const decisions = await svc.aiDecisions('s1');
+    expect(decisions.sampleCleared).toEqual(['2026-11-20']);
+    // A dismissed sample card says nothing about clean cards in general.
+    expect(decisions.cleared).toBe(false);
+  });
+
+  it('taking a sample back closes the open cards that exist only because of it', async () => {
+    const { svc, flags } = make();
+    const update = jest.fn().mockResolvedValue(undefined);
+    Object.assign(flags, {
+      update,
+      find: jest.fn().mockResolvedValue([
+        {
+          id: 'f1',
+          details: { possibleAi: { trigger: 'sample', sample: { writtenOn: '2026-11-20' } } },
+        },
+        {
+          id: 'f2',
+          details: { possibleAi: { trigger: 'sample', sample: { writtenOn: '2026-09-01' } } },
+        },
+        {
+          id: 'f3',
+          details: { possibleAi: { trigger: 'groups', sample: { writtenOn: '2026-11-20' } } },
+        },
+      ]),
+    });
+    expect(await svc.dismissSampleCards('s1', '2026-11-20')).toBe(1);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][1]).toMatchObject({ status: FlagStatus.DISMISSED });
   });
 });
