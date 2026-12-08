@@ -235,4 +235,66 @@ describe('FlagsService', () => {
     expect(over.size).toBe(0);
     expect(spy).not.toHaveBeenCalled();
   });
+
+  it('the per-student badge does not count cards folded by the weekly limit', async () => {
+    const { svc, flags } = make();
+    const qb = {
+      select: () => qb,
+      addSelect: () => qb,
+      where: () => qb,
+      andWhere: () => qb,
+      groupBy: () => qb,
+      getRawMany: async () => [
+        { studentId: 's1', count: '2' },
+        { studentId: 's2', count: '1' },
+      ],
+    };
+    Object.assign(flags, {
+      createQueryBuilder: () => qb,
+      find: jest.fn().mockResolvedValue([
+        { id: 'a', studentId: 's1', kind: FlagKind.POSSIBLE_AI, status: FlagStatus.NEW },
+        { id: 'b', studentId: 's2', kind: FlagKind.POSSIBLE_AI, status: FlagStatus.NEW },
+      ]),
+    });
+    jest.spyOn(svc, 'overLimitIds').mockResolvedValue(new Set(['a', 'b']));
+
+    const counts = await svc.countNewByStudent(null);
+
+    expect(counts.get('s1')).toBe(1);
+    expect(counts.has('s2')).toBe(false);
+  });
+
+  it('the teacher\'s decisions: confirmed reports, and "cleared" after a dismissed clean card', async () => {
+    const { svc, flags } = make();
+    const card = (
+      reportId: string,
+      status: FlagStatus,
+      trigger: string,
+    ): Record<string, unknown> => ({
+      reportId,
+      status,
+      details: { possibleAi: { trigger } },
+    });
+    Object.assign(flags, {
+      find: jest.fn().mockResolvedValue([card('r1', FlagStatus.DISMISSED, 'clean')]),
+    });
+    expect(await svc.aiDecisions('s1')).toEqual({ confirmed: new Set(), cleared: true });
+
+    // A dismissed two-groups card says nothing about how clean he writes.
+    Object.assign(flags, {
+      find: jest.fn().mockResolvedValue([card('r1', FlagStatus.DISMISSED, 'groups')]),
+    });
+    expect((await svc.aiDecisions('s1')).cleared).toBe(false);
+
+    // One confirmed card outweighs an earlier "false alarm".
+    Object.assign(flags, {
+      find: jest
+        .fn()
+        .mockResolvedValue([
+          card('r1', FlagStatus.DISMISSED, 'clean'),
+          card('r2', FlagStatus.CONFIRMED, 'clean'),
+        ]),
+    });
+    expect(await svc.aiDecisions('s1')).toEqual({ confirmed: new Set(['r2']), cleared: false });
+  });
 });

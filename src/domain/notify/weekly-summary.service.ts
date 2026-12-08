@@ -93,6 +93,8 @@ export class WeeklySummaryService {
       this.flags.confirmedInWeek(ids, week).then((ex) => this.reports.topReaders(ids, week, 3, ex)),
       this.flags.list({ status: FlagStatus.NEW, studentIds: ids, limit: 500 }),
     ]);
+    // Cards folded by the weekly limit are not "waiting for a check".
+    const overLimit = await this.flags.overLimitIds(flags, this.config.timezone);
     const groups = groupIds ? groupsAll.filter((g) => groupIds.includes(g.chatId)) : groupsAll;
     const title = new Map(groups.map((g) => [g.chatId, groupTitle(g)]));
     const groupsOf = (id: string): string =>
@@ -161,7 +163,9 @@ export class WeeklySummaryService {
         .filter((x): x is NonNullable<typeof x> => x !== null),
       newFlags: flags.filter(
         (f) =>
-          f.createdAt >= bounds.from && f.createdAt < new Date(bounds.to.getTime() + 7 * DAY_MS),
+          !overLimit.has(f.id) &&
+          f.createdAt >= bounds.from &&
+          f.createdAt < new Date(bounds.to.getTime() + 7 * DAY_MS),
       ).length,
     };
   }

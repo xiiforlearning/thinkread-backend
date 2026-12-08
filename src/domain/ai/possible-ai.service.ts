@@ -245,12 +245,21 @@ export class PossibleAiService {
   /** The report against the student's history: profile, groups, the card's details. */
   async assess(report: Report, student: Student, measured: Measurement): Promise<Assessment> {
     const cfg = globalConfig.ai.possibleAi;
-    const [earlier, owned, confirmed] = await Promise.all([
+    const [earlier, owned, decisions] = await Promise.all([
       this.reports.recentAny(student.id, report.createdAt ?? new Date(), VOCAB_HISTORY, report.id),
       this.words.ownedLemmas(student.id),
-      this.flags.confirmedAiReportIds(student.id),
+      this.flags.aiDecisions(student.id),
     ]);
-    return this.assessWith(report, student, measured, earlier, owned, cfg.history, confirmed);
+    return this.assessWith(
+      report,
+      student,
+      measured,
+      earlier,
+      owned,
+      cfg.history,
+      decisions.confirmed,
+      decisions.cleared,
+    );
   }
 
   /** `assess` on given history — no database; what the offline replay runs. */
@@ -264,6 +273,8 @@ export class PossibleAiService {
     history: number = globalConfig.ai.possibleAi.history,
     /** Reports with a confirmed card: not "how he usually writes" — kept out of the profile. */
     confirmed: ReadonlySet<string> = new Set(),
+    /** The teacher dismissed a clean card and confirmed none: clean is this student's own. */
+    cleared = false,
   ): Assessment {
     const profile = buildProfile(
       earlier
@@ -288,9 +299,10 @@ export class PossibleAiService {
       !used.has(word);
     const newAbove = (measured.metrics.aboveLevel ?? []).filter(isNew);
 
-    const verdict = judge(measured.metrics, newAbove, profile);
+    const verdict = judge(measured.metrics, newAbove, profile, { cleared });
     const details: PossibleAiDetails = {
       groups: verdict.groups,
+      trigger: verdict.trigger ?? undefined,
       weight: verdict.weight,
       basis: profile.basis,
       profileReports: profile.reports,
@@ -308,6 +320,7 @@ export class PossibleAiService {
   async reason(student: Student, details: PossibleAiDetails): Promise<string> {
     const facts = {
       groups: details.groups,
+      clean: details.trigger === 'clean',
       errors: details.errors,
       aboveLevel: details.aboveLevel.slice(0, 5),
       style: details.style.map((m) => ({ id: m.id })),

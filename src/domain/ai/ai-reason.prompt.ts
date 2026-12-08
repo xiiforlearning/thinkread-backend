@@ -23,6 +23,8 @@ export const AI_REASON_TOOL: Anthropic.Tool = {
 /** Stable — cached. */
 export const AI_REASON_SYSTEM_PROMPT = `Ты пишешь для учителя английского одну фразу: чем новый отчёт студента отличается от того, как он пишет обычно. На входе JSON с уже посчитанными признаками: groups (какие группы сработали: A — ошибки, B — стиль, C — лексика), errors (now — ошибок на 100 слов сейчас, usual — обычно, typicalGone — его типичные ошибки, которых сейчас нет), aboveLevel (слова выше его уровня, новые для него), style (маркеры стиля).
 
+Если в JSON есть clean: true, карточку дал один признак — текст почти без ошибок при том, что обычно у студента (или у его уровня) ошибок заметно больше; скажи именно это и не называй признаков, которых в сработавших группах нет.
+
 Ты ничего не решаешь и не оцениваешь: признаки посчитала программа. Твоя задача — назвать их по-человечески.
 
 Правила:
@@ -48,10 +50,16 @@ const MARKER_TEXT: Record<string, string> = {
 /** The same sentence by code — the fake adapter's answer and the fallback when the model fails. */
 export function reasonByRule(facts: {
   groups: string[];
+  /** The card was made by a very clean report alone. */
+  clean?: boolean;
   errors: { now: number; usual: number; typicalGone: string[] };
   aboveLevel: string[];
   style: Array<{ id: string }>;
 }): string {
+  if (facts.clean) {
+    const gone = facts.errors.typicalGone.length > 0 ? ', пропали его типичные ошибки' : '';
+    return `Текст почти без ошибок, хотя обычно ошибок заметно больше${gone}.`;
+  }
   const parts: string[] = [];
   if (facts.groups.includes('A')) {
     parts.push(facts.errors.now < 1 ? 'ошибок почти нет' : 'ошибок намного меньше обычного');

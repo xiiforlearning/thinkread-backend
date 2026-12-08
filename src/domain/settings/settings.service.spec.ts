@@ -51,6 +51,8 @@ describe('Possible AI thresholds as owner settings', () => {
     expect(validateSetting('ai.possibleAi.aboveLevelWords', 2)).toBe(2);
     expect(validateSetting('ai.possibleAi.style.minMarkers', 1)).toBe(1);
     expect(validateSetting('ai.possibleAi.errors.minDrop', 2.5)).toBe(2.5);
+    expect(validateSetting('ai.possibleAi.clean.maxErrors', 1.5)).toBe(1.5);
+    expect(() => validateSetting('ai.possibleAi.clean.maxErrors', 4)).toThrow();
     expect(() => validateSetting('ai.possibleAi.weeklyLimit', 0)).toThrow();
     expect(() => validateSetting('ai.possibleAi.aboveLevelWords', 1.5)).toThrow();
     expect(() => validateSetting('ai.possibleAi.style.minMarkers', 9)).toThrow();

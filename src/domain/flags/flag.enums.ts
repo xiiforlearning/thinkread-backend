@@ -92,6 +92,8 @@ export interface FragmentMark {
 export interface PossibleAiDetails {
   /** Groups of signs that fired: A errors, B style, C vocabulary. */
   groups: Array<'A' | 'B' | 'C'>;
+  /** `groups` = two groups of three; `clean` = a very clean report alone (08.12.2026). */
+  trigger?: 'groups' | 'clean';
   /** Strength of the card: the groups first, then how far each sign went. Sorts the list. */
   weight: number;
   /** `profile` = compared with the student's own reports, `level` = with the level's norm. */

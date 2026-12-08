@@ -114,16 +114,63 @@ describe('Possible AI rules (ТЗ v3 §3)', () => {
   it('one group is not a flag; two are', () => {
     const profile = buildProfile(five, 'INTERMEDIATE');
     // Only the errors dropped: the style is his own and there are no new words.
-    const onlyA = judge(usual({ errorsPer100: 1, errorCats: {} }), [], profile);
+    const onlyA = judge(usual({ errorsPer100: 3, errorCats: {} }), [], profile);
     expect(onlyA.groups).toEqual(['A']);
     expect(onlyA.flagged).toBe(false);
+    expect(onlyA.trigger).toBeNull();
     const ac = judge(
-      usual({ errorsPer100: 1, errorCats: {} }),
+      usual({ errorsPer100: 3, errorCats: {} }),
       ['a', 'b', 'c'].map((x) => `${x}word`),
       profile,
     );
     expect(ac.groups).toEqual(['A', 'C']);
     expect(ac.flagged).toBe(true);
+    expect(ac.trigger).toBe('groups');
+  });
+
+  it('a very clean report is a card by itself (08.12.2026: the confirmed cases had no second group)', () => {
+    const profile = buildProfile(five, 'INTERMEDIATE');
+    const clean = judge(usual({ errorsPer100: 0.8, errorCats: {} }), [], profile);
+    expect(clean.groups).toEqual(['A']);
+    expect(clean.flagged).toBe(true);
+    expect(clean.trigger).toBe('clean');
+    // Two groups still rank above one clean report; a longer clean text above a shorter one.
+    const two = judge(
+      usual({ errorsPer100: 3, errorCats: {} }),
+      ['aword', 'bword', 'cword'],
+      profile,
+    );
+    expect(two.weight).toBeGreaterThan(clean.weight);
+    const longer = judge(usual({ errorsPer100: 0.8, errorCats: {}, words: 260 }), [], profile);
+    expect(longer.weight).toBeGreaterThan(clean.weight);
+  });
+
+  it('clean is not a card when the text is short, not clean enough, or clean is his usual', () => {
+    const profile = buildProfile(five, 'INTERMEDIATE');
+    expect(judge(usual({ errorsPer100: 0, errorCats: {}, words: 45 }), [], profile).flagged).toBe(
+      false,
+    );
+    expect(judge(usual({ errorsPer100: 1.6, errorCats: {} }), [], profile).flagged).toBe(false);
+    const strong = buildProfile(
+      [2.5, 3, 3.5].map((e) => usual({ errorsPer100: e })),
+      'ADVANCED',
+    );
+    expect(judge(usual({ errorsPer100: 0, errorCats: {} }), [], strong).flagged).toBe(false);
+  });
+
+  it('a first report is judged against the level norm; a student the teacher cleared is not', () => {
+    const level = buildProfile([], 'ADVANCED');
+    const first = judge(usual({ errorsPer100: 0, errorCats: {} }), [], level);
+    expect(first.flagged).toBe(true);
+    expect(first.trigger).toBe('clean');
+    expect(
+      judge(usual({ errorsPer100: 0, errorCats: {} }), [], level, { cleared: true }).flagged,
+    ).toBe(false);
+    // Once he has a profile of his own, it decides — cleared or not.
+    const own = buildProfile(five, 'ADVANCED');
+    expect(
+      judge(usual({ errorsPer100: 0, errorCats: {} }), [], own, { cleared: true }).flagged,
+    ).toBe(true);
   });
 
   it('three of three weighs more than two of three, a deeper drop more than a shallow one', () => {
@@ -157,7 +204,10 @@ describe('Possible AI rules (ТЗ v3 §3)', () => {
 
   it('without a profile all three groups are needed', () => {
     const profile = buildProfile([usual()], 'PRE_INTERMEDIATE');
-    expect(judge(polished(), [], profile).flagged).toBe(false);
+    // Two groups are not enough here (the report is not clean enough for the clean card).
+    const twoGroups = judge(polished({ errorsPer100: 2.5 }), [], profile);
+    expect(twoGroups.groups).toEqual(['A', 'B']);
+    expect(twoGroups.flagged).toBe(false);
     // The tense marker needs a profile; the other markers still make group B.
     const all = judge(polished(), ['x1word', 'x2word', 'x3word'], profile);
     expect(all.groups).toEqual(['A', 'B', 'C']);

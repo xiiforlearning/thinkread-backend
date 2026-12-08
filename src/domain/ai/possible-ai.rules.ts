@@ -153,6 +153,8 @@ export function styleMarkers(now: Measured, profile: Profile): StyleMarker[] {
 
 export interface Verdict {
   flagged: boolean;
+  /** What made the card: two groups of three, or a very clean report alone. */
+  trigger: 'groups' | 'clean' | null;
   groups: Array<'A' | 'B' | 'C'>;
   weight: number;
   errors: { now: number; usual: number; typicalGone: string[] };
@@ -166,7 +168,18 @@ export interface Verdict {
  * yet); a student who rarely makes mistakes has no group A; a report with more errors than
  * usual never has it (§3.5 rule 5).
  */
-export function judge(now: Measured, newAboveLevel: readonly string[], profile: Profile): Verdict {
+export function judge(
+  now: Measured,
+  newAboveLevel: readonly string[],
+  profile: Profile,
+  opts: {
+    /**
+     * The teacher dismissed a clean card of this student and confirmed none: clean is how he
+     * writes. Until a profile says so by itself, the level norm must not flag him again.
+     */
+    cleared?: boolean;
+  } = {},
+): Verdict {
   const cfg = globalConfig.ai.possibleAi;
   const usual = profile.errorsPer100;
   const a =
@@ -184,14 +197,24 @@ export function judge(now: Measured, newAboveLevel: readonly string[], profile: 
   if (b) groups.push('B');
   if (c) groups.push('C');
   const needed = profile.basis === 'level' ? 3 : cfg.minGroups;
+  // A very clean report against a usual (or a level) that is not clean — a card by itself.
+  const clean =
+    !(opts.cleared && profile.basis === 'level') &&
+    now.words >= cfg.clean.minWords &&
+    now.errorsPer100 <= cfg.clean.maxErrors &&
+    usual >= cfg.clean.minUsual;
+  const byGroups = groups.length >= needed;
 
   // The groups first; inside the same number of groups — how far each sign went.
   const strength =
     (a ? ((usual - now.errorsPer100) / usual) * 3 + typicalGone.length * 0.5 : 0) +
     (b ? Math.min(markers.length, 5) * 0.6 : 0) +
-    (c ? Math.min(aboveLevel.length, 8) * 0.375 : 0);
+    (c ? Math.min(aboveLevel.length, 8) * 0.375 : 0) +
+    // Among clean reports a long one is the stronger: one clean sentence proves little.
+    (clean ? Math.min(now.words, 300) / 100 : 0);
   return {
-    flagged: groups.length >= needed,
+    flagged: byGroups || clean,
+    trigger: byGroups ? 'groups' : clean ? 'clean' : null,
     groups,
     weight: Math.round((groups.length * 10 + strength) * 100) / 100,
     errors: { now: now.errorsPer100, usual, typicalGone: a ? typicalGone : [] },

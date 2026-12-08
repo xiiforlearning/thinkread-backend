@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
+import { In, IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { ErrorCode, ErrorLevel, ServiceCode } from '../../common/codes';
 import { AppError } from '../../common/errors';
 import { globalConfig } from '../../config/global.config';
@@ -141,16 +141,30 @@ export class FlagsService {
   }
 
   /**
-   * Reports of the student whose Possible AI card the teacher confirmed. They are left out of
-   * the profile: otherwise two or three of them make "clean" the student's usual, and the
-   * flag stops firing for exactly the student it is about.
+   * The teacher's decisions on the student's Possible AI cards — they teach the rule.
+   * `confirmed`: reports left out of the profile (otherwise two or three of them make "clean"
+   * the student's usual, and the flag stops firing for exactly the student it is about).
+   * `cleared`: a clean card was dismissed and none confirmed — clean is how this student
+   * writes, the level norm must not flag him again.
    */
-  async confirmedAiReportIds(studentId: string): Promise<Set<string>> {
+  async aiDecisions(studentId: string): Promise<{ confirmed: Set<string>; cleared: boolean }> {
     const rows = await this.flags.find({
-      where: { studentId, kind: FlagKind.POSSIBLE_AI, status: FlagStatus.CONFIRMED },
-      select: { reportId: true },
+      where: {
+        studentId,
+        kind: FlagKind.POSSIBLE_AI,
+        status: In([FlagStatus.CONFIRMED, FlagStatus.DISMISSED]),
+      },
     });
-    return new Set(rows.map((r) => r.reportId).filter((id): id is string => id !== null));
+    const confirmed = new Set(
+      rows
+        .filter((r) => r.status === FlagStatus.CONFIRMED)
+        .map((r) => r.reportId)
+        .filter((id): id is string => id !== null),
+    );
+    const dismissedClean = rows.some(
+      (r) => r.status === FlagStatus.DISMISSED && r.details?.possibleAi?.trigger === 'clean',
+    );
+    return { confirmed, cleared: dismissedClean && confirmed.size === 0 };
   }
 
   /** The Possible AI card of a report, if there is one. */
@@ -173,7 +187,10 @@ export class FlagsService {
    * the teacher already decided on keeps its place; the free places go to the NEW cards by
    * weight. Returns the ids of the folded cards among `flags`.
    */
-  async overLimitIds(flags: readonly Flag[], timeZone: string): Promise<Set<string>> {
+  async overLimitIds(
+    flags: readonly Flag[],
+    timeZone: string = globalConfig.timezone,
+  ): Promise<Set<string>> {
     const own = flags.filter((f) => f.kind === FlagKind.POSSIBLE_AI);
     const out = new Set<string>();
     if (own.length === 0) return out;
@@ -310,6 +327,17 @@ export class FlagsService {
     if (studentIds) qb.andWhere('f.student_id IN (:...studentIds)', { studentIds });
     const rows = await qb.getRawMany<{ studentId: string; count: string }>();
     for (const r of rows) out.set(r.studentId, Number(r.count));
+    // Cards folded by the weekly limit wait for nobody: they are not part of the badge.
+    const fresh = await this.flags.find({
+      where: { kind: FlagKind.POSSIBLE_AI, status: FlagStatus.NEW },
+    });
+    const over = await this.overLimitIds(fresh);
+    for (const f of fresh) {
+      if (!over.has(f.id)) continue;
+      const left = (out.get(f.studentId) ?? 0) - 1;
+      if (left > 0) out.set(f.studentId, left);
+      else out.delete(f.studentId);
+    }
     return out;
   }
 

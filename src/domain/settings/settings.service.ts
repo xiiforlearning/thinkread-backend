@@ -43,6 +43,9 @@ export const EDITABLE_SETTINGS: Record<string, Rule> = {
   'ai.possibleAi.aboveLevelWords': { kind: 'int', min: 1, max: 10 },
   'ai.possibleAi.style.minMarkers': { kind: 'int', min: 1, max: 6 },
   'ai.possibleAi.errors.minDrop': { kind: 'number', min: 0.5, max: 10 },
+  // The clean-report card: at most this many errors per 100 words. 0 = only a text with no
+  // errors at all; 3 is already every seventh report of the school.
+  'ai.possibleAi.clean.maxErrors': { kind: 'number', min: 0, max: 3 },
 };
 
 export interface SettingView {

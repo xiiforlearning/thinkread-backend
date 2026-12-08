@@ -235,14 +235,27 @@ rollout (hosting, the real bot, `AI_MODE=anthropic`) and polishing with the cust
   `ai_reason` words the reason in one sentence (rule-based fallback). The card is
   `FlagsService.upsertPossibleAi` (its own card, never merged), `details.possibleAi` carries
   groups, weight, numbers, the highlighted fragment, the words to ask about.
-- **Owner settings:** four of the thresholds are in `EDITABLE_SETTINGS` (Settings screen of
+- **Clean report (08.12.2026, the teacher's seven confirmed cases):** a very clean report is a
+  card by itself — `ai.possibleAi.clean`: at most 1 error per 100 words in ≥ 50 words of prose
+  while the student's usual (or, without a profile, the level norm) is ≥ 4
+  (`Verdict.trigger = 'clean'`, `details.possibleAi.trigger`). The confirmed students had no
+  second group to show — short clean texts from the first report on — and the two-of-three
+  rule caught none of them; on the replay this adds about four cards a week and raises none
+  on their later honest reports. The teacher's decisions teach the rule
+  (`FlagsService.aiDecisions`): a CONFIRMED report is left out of the profile, so the
+  student's "usual" does not become clean; a DISMISSED clean card with nothing confirmed
+  means clean is the student's own writing — the level norm does not flag him again
+  (`judge(..., { cleared })`). What text alone cannot catch (a retyped text with typos, a
+  made-up word list, a report under 40 words) needs the class sample of §3.7 — not built yet.
+- **Owner settings:** five of the thresholds are in `EDITABLE_SETTINGS` (Settings screen of
   the dashboard, with ranges): `ai.possibleAi.weeklyLimit`, `aboveLevelWords`,
-  `style.minMarkers`, `errors.minDrop`. The rest stay in code. A change applies to reports
-  handed in after it; existing cards are not recomputed.
+  `style.minMarkers`, `errors.minDrop`, `clean.maxErrors`. The rest stay in code. A change
+  applies to reports handed in after it; existing cards are not recomputed.
 - **Weekly limit:** `ai.possibleAi.weeklyLimit` (8) cards a week for the school.
   `FlagsService.overLimitIds()` keeps decided cards in place and gives the free places to NEW
   cards by `weight` (groups first, then how far each sign went); the rest are served with
-  `overLimit: true` and shown folded, the overview counter skips them.
+  `overLimit: true` and shown folded; the overview counter, the per-student badges
+  (`countNewByStudent`) and the Monday summary skip them.
 - **Backfill:** `GET /admin/reports/unmeasured`, `POST /admin/reports/remeasure` (owner) —
   measures older reports the v3 way in the background, no cards for old reports.
 - **Offline replay** on a real export: a script kept outside the repository (students' texts),

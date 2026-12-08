@@ -100,7 +100,7 @@ function make(
   };
   const flags = {
     upsertPossibleAi: jest.fn().mockResolvedValue({ id: 'f1' }),
-    confirmedAiReportIds: jest.fn().mockResolvedValue(new Set<string>()),
+    aiDecisions: jest.fn().mockResolvedValue({ confirmed: new Set<string>(), cleared: false }),
   };
   const svc = new PossibleAiService(
     model,
@@ -276,11 +276,32 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
     const mixed = await svc.assess(report(POLISHED), student, measured as never);
     expect(mixed.profile.errorsPer100).toBe(2.8);
 
-    flags.confirmedAiReportIds.mockResolvedValue(new Set(['r0', 'r1', 'r2']));
+    flags.aiDecisions.mockResolvedValue({ confirmed: new Set(['r0', 'r1', 'r2']), cleared: false });
     const own = await svc.assess(report(POLISHED), student, measured as never);
     // Only his own two reports are left: too few for a profile, the level norm is the base.
     expect(own.profile.basis).toBe('level');
     expect(own.profile.reports).toBe(2);
+  });
+
+  it('a very clean first report gets a card against the level norm; a dismissed one clears the student', async () => {
+    const answers = {
+      [REPORT_ERRORS_TOOL_NAME]: { errors: [], tense: 'PAST', word_levels: [] },
+      [AI_REASON_TOOL_NAME]: { text: 'Текст почти без ошибок.' },
+    };
+    // No history at all: the report is compared with the norm of the level.
+    const first = make(answers, []);
+    await first.svc.check(report(OWN), student);
+    expect(first.flags.upsertPossibleAi).toHaveBeenCalledTimes(1);
+    const d = first.flags.upsertPossibleAi.mock.calls[0][0].details.possibleAi;
+    expect(d.trigger).toBe('clean');
+    expect(d.basis).toBe('level');
+    expect(d.errors.now).toBe(0);
+
+    // The teacher said "false alarm" on such a card: he writes clean himself.
+    const cleared = make(answers, []);
+    cleared.flags.aiDecisions.mockResolvedValue({ confirmed: new Set<string>(), cleared: true });
+    await cleared.svc.check(report(OWN), student);
+    expect(cleared.flags.upsertPossibleAi).not.toHaveBeenCalled();
   });
 
   it('falls back to the rule-based sentence when the reason call fails', async () => {

@@ -141,6 +141,16 @@ export const globalConfig = {
         /** A student who usually makes fewer errors than this has no group A: B and C decide. */
         lowBaseline: 2,
       },
+      /**
+       * A very clean report is a card by itself (08.12.2026, on the teacher's seven confirmed
+       * cases): at most `maxErrors` per 100 words in at least `minWords` of prose from a
+       * student — or, without a profile, a level — that usually makes `minUsual` or more.
+       * "Almost nobody writes without mistakes" was the teacher's main sign, and the students
+       * who admitted it had no second group to show: short texts, no bookish linkers. On the
+       * replay it is about five cards a week; the honest reports of the same students raise
+       * none.
+       */
+      clean: { maxErrors: 1, minWords: 50, minUsual: 4 },
       /** Group C: this many words above the level that are new for the student. */
       aboveLevelWords: 3,
       /** A word counts as "above the level" from this CEFR level on. */
