@@ -11,6 +11,7 @@ import { BotUpdate } from './bot.update';
 import { TelegramPortsModule } from './ports/telegram-ports.module';
 import { BotCommandsService } from './services/bot-commands.service';
 import { BotInfoService } from './services/bot-info.service';
+import { BotLauncherService } from './services/bot-launcher.service';
 
 @Module({
   imports: [
@@ -19,8 +20,10 @@ import { BotInfoService } from './services/bot-info.service';
       inject: [AppConfigService],
       useFactory: (config: AppConfigService) => ({
         token: config.botToken,
-        // `false` skips bot.launch(): handlers are registered but no polling starts.
-        launchOptions: config.botLaunch ? undefined : false,
+        // Never launched by the module: its `bot.launch()` is not awaited, and a rejection
+        // there (Telegram not answering, "409 Conflict" during a deploy) kills the process.
+        // `BotLauncherService` starts the polling and retries it.
+        launchOptions: false,
       }),
     }),
     TelegramPortsModule,
@@ -30,6 +33,6 @@ import { BotInfoService } from './services/bot-info.service';
     AdminsModule,
     TeacherModule,
   ],
-  providers: [BotInfoService, BotCommandsService, BotUpdate],
+  providers: [BotInfoService, BotCommandsService, BotLauncherService, BotUpdate],
 })
 export class BotModule {}
