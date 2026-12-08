@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBase64,
   IsBoolean,
   IsEnum,
   IsISO8601,
@@ -17,6 +18,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { AdminRole } from '../../../domain/admins/admin.entity';
+import { SAMPLE_IMAGE_TYPES, SampleImageType } from '../../../domain/ai/sample-transcript.service';
 import { FlagKind, FlagStatus } from '../../../domain/flags/flag.enums';
 import { GroupLevel } from '../../../domain/groups/level';
 import { StudentStatus } from '../../../domain/students/student.enums';
@@ -36,6 +38,22 @@ export class PresentationDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   @IsISO8601({ strict: true })
   weekStart?: string;
+}
+
+/** ТЗ v3 §3.7: a text the student wrote in class, typed or pasted by the teacher as it is. */
+export class ClassSampleDto {
+  @IsString() @MinLength(1) @MaxLength(6000) text!: string;
+  /** Local day `YYYY-MM-DD` it was written; default — today. */
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsISO8601({ strict: true }) writtenOn?: string;
+  /** Where it comes from: "retelling in class, 15 minutes". */
+  @IsOptional() @IsString() @MaxLength(200) note?: string;
+}
+
+/** §3.7, version 2: a photo of the sheet to read; the Mini App downsizes it before sending. */
+export class TranscribeSampleDto {
+  /** The image, base64 without the `data:` prefix; about 3 MB of image at most. */
+  @IsBase64() @MaxLength(4_200_000) image!: string;
+  @IsIn(SAMPLE_IMAGE_TYPES) mediaType!: SampleImageType;
 }
 
 export class StudentsQueryDto {

@@ -5,6 +5,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { AppConfigService } from './config/config.service';
 import { ApiExceptionFilter, DataEnvelopeInterceptor } from './infra/api/common/http';
+import { SAMPLE_PHOTO_ROUTE, samplePhotoBody } from './infra/api/common/body-limits';
 import { httpLogMiddleware } from './infra/api/common/http-log';
 
 async function bootstrap(): Promise<void> {
@@ -16,6 +17,7 @@ async function bootstrap(): Promise<void> {
 
   const config = app.get(AppConfigService);
   app.use(httpLogMiddleware(config.httpLog));
+  app.use(SAMPLE_PHOTO_ROUTE, samplePhotoBody());
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, transform: true, forbidUnknownValues: false }),
   );

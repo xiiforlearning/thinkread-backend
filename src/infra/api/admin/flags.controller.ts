@@ -17,6 +17,7 @@ import { Flag } from '../../../domain/flags/flag.entity';
 import { FlagKind } from '../../../domain/flags/flag.enums';
 import { FlagsService } from '../../../domain/flags/flags.service';
 import { GroupsService } from '../../../domain/groups/groups.service';
+import { ClassSamplesService } from '../../../domain/flags/class-samples.service';
 import { ReportsService } from '../../../domain/reports/reports.service';
 import { StudentsService } from '../../../domain/students/students.service';
 import { JwtAuthGuard } from '../auth/guards';
@@ -40,6 +41,7 @@ export class AdminFlagsController {
     private readonly groups: GroupsService,
     private readonly reports: ReportsService,
     private readonly config: AppConfigService,
+    private readonly samples: ClassSamplesService,
   ) {}
 
   private async enrich(flags: Flag[]): Promise<Record<string, unknown>[]> {
@@ -55,12 +57,23 @@ export class AdminFlagsController {
         .filter((c) => title.has(c))
         .map((chatId) => ({ chatId, title: title.get(chatId) as string }));
     const byId = new Map(students.map((s) => [s.id, s]));
+    // The class sample is read next to a Possible AI report (§3.7).
+    const samples = await this.samples.latestByStudent(
+      flags.filter((f) => f.kind === FlagKind.POSSIBLE_AI).map((f) => f.studentId),
+    );
     const [over, ...reports] = await Promise.all([
       this.flags.overLimitIds(flags, this.config.timezone),
       ...flags.map((f) => (f.reportId ? this.reports.findById(f.reportId) : null)),
     ]);
     return flags.map((f, i) =>
-      flagView(f, byId.get(f.studentId) ?? null, refs(f.studentId), reports[i], over.has(f.id)),
+      flagView(
+        f,
+        byId.get(f.studentId) ?? null,
+        refs(f.studentId),
+        reports[i],
+        over.has(f.id),
+        f.kind === FlagKind.POSSIBLE_AI ? (samples.get(f.studentId) ?? null) : null,
+      ),
     );
   }
 

@@ -5,13 +5,16 @@ import { globalConfig } from '../../config/global.config';
 import { AiPurpose } from '../ai-log/ai-usage.entity';
 import { PossibleAiDetails, ReportMetrics } from '../flags/flag.enums';
 import { FlagsService, isActiveKind } from '../flags/flags.service';
-import { FlagKind } from '../flags/flag.enums';
+import { FlagKind, FlagStatus } from '../flags/flag.enums';
 import { Report } from '../reports/report.entity';
 import { ReportsService } from '../reports/reports.service';
 import { Student } from '../students/student.entity';
 import { StudentsService } from '../students/students.service';
 import { baseForms, cefrOf, cefrRank } from '../words/cefr';
 import { LexiconService } from '../words/lexicon.service';
+import { ClassSample } from '../flags/class-sample.entity';
+import { ClassSamplesService } from '../flags/class-samples.service';
+import { weekStart } from '../norms/week';
 import { lemmaOf } from '../words/normalize';
 import { CefrLevel } from '../words/word.enums';
 import { WordsService } from '../words/words.service';
@@ -19,7 +22,9 @@ import {
   AI_REASON_SYSTEM_PROMPT,
   AI_REASON_TOOL,
   AI_REASON_TOOL_NAME,
+  CLEAN_PROFILE_REASON,
   reasonByRule,
+  sampleReason,
 } from './ai-reason.prompt';
 import { LLM_PORT, LlmPort } from './llm.port';
 import {
@@ -27,9 +32,12 @@ import {
   candidateWords,
   isMeasured,
   judge,
+  levelNorm,
   Measured,
   pickFragment,
   Profile,
+  SampleNeed,
+  sampleNeed,
   usedWords,
   Verdict,
 } from './possible-ai.rules';
@@ -70,6 +78,11 @@ const MAX_UNKNOWN = 20;
 /** Earlier reports whose words count as "the student has used this before". */
 const VOCAB_HISTORY = 40;
 
+/** Days between the day a sample was written and a report. */
+export function sampleAgeDays(writtenOn: string, at: Date): number {
+  return Math.abs(at.getTime() - new Date(`${writtenOn}T00:00:00Z`).getTime()) / 86_400_000;
+}
+
 /**
  * The Possible AI flag (ТЗ v3 §3). Two steps, both without an opinion from the model:
  * `measure` — one forced-tool call (`report_errors`) returns the errors with exact quotes and
@@ -94,6 +107,7 @@ export class PossibleAiService {
     private readonly lexicon: LexiconService,
     private readonly config: AppConfigService,
     private readonly students: StudentsService,
+    private readonly samples: ClassSamplesService,
   ) {}
 
   /** Measure, store the metrics, raise or refresh the card when the rule says so. */
@@ -164,9 +178,89 @@ export class PossibleAiService {
   }
 
   /** Null = too little prose to judge (§3.3: under `minWords` a report is not assessed). */
-  async measure(report: Report, student: Student): Promise<Measurement | null> {
+  measure(report: Report, student: Student): Promise<Measurement | null> {
+    return this.measureProse(proseOf(dedupeText(report.rawText)), student);
+  }
+
+  /**
+   * A class sample is measured exactly as a report is (§3.7), so the two are comparable; the
+   * metrics are stored on the sample. Null = too short, the sample is kept but not used.
+   */
+  async measureSample(sample: ClassSample, student: Student): Promise<Measured | null> {
+    const prose = sample.text.trim();
+    // Several runs, the middle one kept: one measurement of a short text is not steady enough
+    // for something that sets the norm for months.
+    const runs = await Promise.allSettled(
+      Array.from({ length: globalConfig.ai.possibleAi.sample.runs }, () =>
+        this.measureProse(prose, student),
+      ),
+    );
+    const done = runs.filter(
+      (r): r is PromiseFulfilledResult<Measurement | null> => r.status === 'fulfilled',
+    );
+    if (done.length === 0) throw (runs[0] as PromiseRejectedResult).reason;
+    const measured = done
+      .map((r) => r.value?.metrics ?? null)
+      .filter((m): m is Measured => m !== null)
+      .sort((a, b) => a.errorsPer100 - b.errorsPer100);
+    const middle = measured[Math.floor((measured.length - 1) / 2)] ?? null;
+    await this.samples.setMetrics(sample.id, middle);
+    return middle;
+  }
+
+  /** The sample a report of `at` is compared with: the newest one, measured and not too old. */
+  async sampleFor(studentId: string, at: Date): Promise<ClassSample | null> {
+    const sample = await this.samples.latestFor(studentId);
+    if (!sample || !isMeasured(sample.metrics)) return null;
+    return sampleAgeDays(sample.writtenOn, at) <= globalConfig.ai.possibleAi.sample.maxAgeDays
+      ? sample
+      : null;
+  }
+
+  /**
+   * Who should write a class sample first, and why (`sampleNeed`) — batch queries only: the
+   * newest samples, the metrics of the newest reports, the open and confirmed cards.
+   */
+  async sampleNeeds(
+    studentIds: readonly string[],
+    at: Date,
+  ): Promise<Map<string, { need: SampleNeed; sample: ClassSample | null }>> {
     const cfg = globalConfig.ai.possibleAi;
-    const prose = proseOf(dedupeText(report.rawText));
+    const [samples, metrics, cards] = await Promise.all([
+      this.samples.latestByStudent(studentIds),
+      this.reports.recentMetrics(studentIds, cfg.history, cfg.minWords),
+      this.flags.aiCardsOf(studentIds),
+    ]);
+    const out = new Map<string, { need: SampleNeed; sample: ClassSample | null }>();
+    for (const id of studentIds) {
+      const sample = samples.get(id) ?? null;
+      const measured = !!sample && isMeasured(sample.metrics);
+      const old = !!sample && sampleAgeDays(sample.writtenOn, at) > cfg.sample.maxAgeDays;
+      const mine = cards.filter((c) => c.studentId === id);
+      const confirmed = mine.some((c) => c.status === FlagStatus.CONFIRMED);
+      const need = sampleNeed({
+        fresh: measured && !old,
+        expired: measured && old,
+        history: (metrics.get(id) ?? []).filter(isMeasured),
+        confirmedCard: confirmed,
+        cleared:
+          !confirmed &&
+          mine.some(
+            (c) =>
+              c.status === FlagStatus.DISMISSED &&
+              ['clean', 'clean-profile'].includes(c.details?.possibleAi?.trigger ?? ''),
+          ),
+        cleanProfileCard: mine.some(
+          (c) => c.status === FlagStatus.NEW && c.details?.possibleAi?.trigger === 'clean-profile',
+        ),
+      });
+      if (need) out.set(id, { need, sample });
+    }
+    return out;
+  }
+
+  private async measureProse(prose: string, student: Student): Promise<Measurement | null> {
+    const cfg = globalConfig.ai.possibleAi;
     const words = wordCount(prose);
     if (words < cfg.minWords) return null;
 
@@ -245,10 +339,12 @@ export class PossibleAiService {
   /** The report against the student's history: profile, groups, the card's details. */
   async assess(report: Report, student: Student, measured: Measurement): Promise<Assessment> {
     const cfg = globalConfig.ai.possibleAi;
-    const [earlier, owned, decisions] = await Promise.all([
-      this.reports.recentAny(student.id, report.createdAt ?? new Date(), VOCAB_HISTORY, report.id),
+    const at = report.createdAt ?? new Date();
+    const [earlier, owned, decisions, sample] = await Promise.all([
+      this.reports.recentAny(student.id, at, VOCAB_HISTORY, report.id),
       this.words.ownedLemmas(student.id),
       this.flags.aiDecisions(student.id),
+      this.sampleFor(student.id, at),
     ]);
     return this.assessWith(
       report,
@@ -259,6 +355,13 @@ export class PossibleAiService {
       cfg.history,
       decisions.confirmed,
       decisions.cleared,
+      decisions.raised.some(
+        (p) =>
+          p.reportId !== report.id &&
+          weekStart(p.at, this.config.timezone) === weekStart(at, this.config.timezone),
+      ),
+      sample,
+      !!sample && decisions.sampleCleared.includes(sample.writtenOn),
     );
   }
 
@@ -275,7 +378,14 @@ export class PossibleAiService {
     confirmed: ReadonlySet<string> = new Set(),
     /** The teacher dismissed a clean card and confirmed none: clean is this student's own. */
     cleared = false,
+    /** Another Possible AI card of the student was already raised in this report's week. */
+    pending = false,
+    /** The class sample to lean on (measured, fresh); null = the reports alone. */
+    sample: ClassSample | null = null,
+    /** The teacher dismissed a `sample` card made with this sample. */
+    sampleCleared = false,
   ): Assessment {
+    const sampleMetrics = sample && isMeasured(sample.metrics) ? sample.metrics : null;
     const profile = buildProfile(
       earlier
         .filter((r) => !confirmed.has(r.id))
@@ -283,12 +393,15 @@ export class PossibleAiService {
         .filter(isMeasured)
         .slice(0, history),
       student.level,
+      sampleMetrics,
     );
 
     // "New for the student": not in earlier reports, not in the dictionary, not in this
     // report's own New words list (§3.2 C, §3.5 rule 6).
     const used = new Set<string>();
     for (const r of earlier) for (const w of usedWords(r.rawText)) used.add(w);
+    // What he wrote in class is certainly a word of his own.
+    if (sample && sampleMetrics) for (const w of usedWords(sample.text)) used.add(w);
     const ownList = new Set(
       (Array.isArray(report.parsed?.newWords) ? (report.parsed.newWords as unknown[]) : []).map(
         (w) => lemmaOf(String(w)),
@@ -299,7 +412,12 @@ export class PossibleAiService {
       !used.has(word);
     const newAbove = (measured.metrics.aboveLevel ?? []).filter(isNew);
 
-    const verdict = judge(measured.metrics, newAbove, profile, { cleared });
+    const verdict = judge(measured.metrics, newAbove, profile, {
+      cleared,
+      pending,
+      sampleCleared,
+      levelUsual: levelNorm(student.level).errorsPer100,
+    });
     const details: PossibleAiDetails = {
       groups: verdict.groups,
       trigger: verdict.trigger ?? undefined,
@@ -312,12 +430,25 @@ export class PossibleAiService {
       fragment: pickFragment(measured.prose, verdict.aboveLevel),
       ask: verdict.aboveLevel.slice(0, 2),
       errorQuotes: measured.errorQuotes.slice(0, 40),
+      ...(sample && sampleMetrics
+        ? {
+            sample: {
+              writtenOn: sample.writtenOn,
+              words: sampleMetrics.words,
+              errorsPer100: sampleMetrics.errorsPer100,
+            },
+          }
+        : {}),
     };
     return { profile, verdict, details };
   }
 
   /** One sentence for the card from the signs already found; the rule-based one on a failure. */
   async reason(student: Student, details: PossibleAiDetails): Promise<string> {
+    // Nothing to word: the report is like the student's others, the question is the profile.
+    if (details.trigger === 'clean-profile') return CLEAN_PROFILE_REASON;
+    if (details.trigger === 'sample' && details.sample)
+      return sampleReason(details.sample.errorsPer100, details.groups.length);
     const facts = {
       groups: details.groups,
       clean: details.trigger === 'clean',

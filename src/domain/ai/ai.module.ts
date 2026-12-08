@@ -12,6 +12,7 @@ import { AgentService } from './agent.service';
 import { AuthenticityService } from './authenticity.service';
 import { EnrichmentService } from './enrichment.service';
 import { PossibleAiService } from './possible-ai.service';
+import { SampleTranscriptService } from './sample-transcript.service';
 import { ReportIntakeService } from './report-intake.service';
 import { ReportWordsService } from './report-words.service';
 import { SentenceCheckService } from './sentence-check.service';
@@ -83,6 +84,7 @@ export const TOOL_CLASSES = [
     DialogHistoryService,
     UsageService,
     PossibleAiService,
+    SampleTranscriptService,
     AuthenticityService,
     EnrichmentService,
     ReportWordsService,
@@ -99,6 +101,7 @@ export const TOOL_CLASSES = [
     AgentService,
     UsageService,
     PossibleAiService,
+    SampleTranscriptService,
     AuthenticityService,
     EnrichmentService,
     ReportWordsService,

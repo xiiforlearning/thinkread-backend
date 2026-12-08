@@ -245,8 +245,53 @@ rollout (hosting, the real bot, `AI_MODE=anthropic`) and polishing with the cust
   (`FlagsService.aiDecisions`): a CONFIRMED report is left out of the profile, so the
   student's "usual" does not become clean; a DISMISSED clean card with nothing confirmed
   means clean is the student's own writing — the level norm does not flag him again
-  (`judge(..., { cleared })`). What text alone cannot catch (a retyped text with typos, a
-  made-up word list, a report under 40 words) needs the class sample of §3.7 — not built yet.
+  (`judge(..., { cleared })`). **A profile that is clean itself (09.12.2026):** the profile is
+  the last reports whatever they are, so a student who never wrote them himself has "clean"
+  as his usual and would never be flagged. `ai.possibleAi.clean.verifyOwn`: when the own
+  profile is under `clean.minUsual`, a very clean report is compared with the level norm
+  (`levelNorm()`) — `Verdict.trigger = 'clean-profile'`, fixed reason `CLEAN_PROFILE_REASON`
+  (no model call), `details.possibleAi.errors.level`. The teacher looks once in class:
+  DISMISSED clears the student for good (`cleared`), CONFIRMED keeps the check on; one such
+  card a week per student, decided or not (`aiDecisions().raised`). On the replay: 5
+  students in 5 weeks, 5–7 cards, two of them
+  the teacher's confirmed cases.
+- **Class sample, §3.7 (09.12.2026)** — `class_samples` (`domain/flags/class-sample.entity.ts`,
+  `ClassSamplesService` = storage; soft removal): a text the student wrote in front of the
+  teacher, entered as it is. `PossibleAiService.measureSample()` measures it as a report
+  (`sample.runs` = 3 runs, the middle one kept — one run of a short text wobbles) and
+  `sampleFor()` hands the newest measured one, not older than `sample.maxAgeDays` (120), to
+  `buildProfile(history, level, sample)`: it counts as `sample.weight` reports in the style
+  and the typical errors, its words are "used before", and there is a profile from the first
+  report (two groups of three). The error rate of the sample is **not** mixed into the usual
+  of the reports (class writing is shorter and under stress; a floor under the usual made an
+  unchanged report read as a drop). The one comparison is the strong signal of the spec:
+  sample ≥ `sample.minErrors` per 100 and a very clean report → `trigger: 'sample'`, ranks
+  with two groups, fixed reason (`sampleReason`). It is not switched off by an earlier "false
+  alarm" on a clean card, but it is by one on a card made with this very sample
+  (`aiDecisions().sampleCleared`, until a newer sample). A fresh sample switches the
+  `clean-profile` check off (it is the check). `clean-profile` and `sample` give one card a
+  week per student, decided or not (`aiDecisions().raised`). Taking a sample back closes the
+  open `sample` cards made with it (`dismissSampleCards`). `details.possibleAi.sample`
+  records what was compared; the flag view carries `classSample` (text, numbers) for the card.
+  API (`AdminSamplesController`, owner and the group's teachers): `GET/POST
+  /admin/students/:id/samples`, `POST /admin/samples/:id/measure`, `DELETE
+  /admin/samples/:id`, `GET /admin/samples/needed` — who should write one first
+  (`sampleNeed()`: a confirmed card, always clean, an expired sample, too few reports; batch
+  queries `ReportsService.recentMetrics`, `FlagsService.aiCardsOf`). **A photo of the sheet**
+  (version 2 of the spec): `POST /admin/students/:id/samples/transcribe { image, mediaType }`
+  → `SampleTranscriptService` (skill `sample_transcript`, model `AI_MODEL_TRANSCRIBE`, default
+  the authenticity one) reads the handwriting word for word, mistakes kept, an unreadable
+  word as `[?]`; nothing is saved and the image is never kept — the teacher checks the text
+  against the sheet and saves it (the dashboard refuses while `[?]` is left). The route takes
+  a 6 MB JSON body (`common/body-limits.ts`: the parser is wrapped, because Nest skips its
+  own JSON parser when it finds one named `jsonParser`); `image` is never logged; refused
+  with `AI_MODE=claude-cli` (that adapter passes text only). No eval case: `ai-eval` is
+  text-only. Dashboard: the "Class sample" card on the student page (paste or "Read a
+  photo"), the "Class samples" page, the "Compared with the class sample" line in the card.
+  On the replay with the teacher's own class text the student gets a card in each of the two
+  weeks he handed in clean reports and none in the nine later honest ones. Not built: writing
+  the sample in the Mini App. What a sample still cannot catch: a made-up word list, a
+  report under 40 words.
 - **Owner settings:** five of the thresholds are in `EDITABLE_SETTINGS` (Settings screen of
   the dashboard, with ranges): `ai.possibleAi.weeklyLimit`, `aboveLevelWords`,
   `style.minMarkers`, `errors.minDrop`, `clean.maxErrors`. The rest stay in code. A change

@@ -1,4 +1,8 @@
+import { globalConfig } from '../../../config/global.config';
 import { StaffMember } from '../../../domain/admins/access.service';
+import { isMeasured } from '../../../domain/ai/possible-ai.rules';
+import { sampleAgeDays } from '../../../domain/ai/possible-ai.service';
+import { ClassSample } from '../../../domain/flags/class-sample.entity';
 import { Flag } from '../../../domain/flags/flag.entity';
 import { kindsOf, reasonsOf } from '../../../domain/flags/flags.service';
 import { Group, groupTitle } from '../../../domain/groups/group.entity';
@@ -77,6 +81,31 @@ export function studentDetail(
   };
 }
 
+/** §3.7: a class sample with what it measured to; `expired` = too old to set the norm. */
+export function classSampleView(sample: ClassSample, now: Date): Record<string, unknown> {
+  const m = isMeasured(sample.metrics) ? sample.metrics : null;
+  const cats = Object.entries(m?.errorCats ?? {})
+    .filter(([cat]) => cat !== 'MECHANICS')
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([cat]) => cat);
+  return {
+    id: sample.id,
+    studentId: sample.studentId,
+    writtenOn: sample.writtenOn,
+    note: sample.note,
+    text: sample.text,
+    addedAt: sample.createdAt,
+    /** False = too short to measure, or the model was not reached yet ("Measure" retries). */
+    measured: m !== null,
+    words: m?.words ?? null,
+    errorsPer100: m?.errorsPer100 ?? null,
+    /** The error categories he makes most in class. */
+    typical: cats,
+    expired: sampleAgeDays(sample.writtenOn, now) > globalConfig.ai.possibleAi.sample.maxAgeDays,
+  };
+}
+
 export function flagView(
   f: Flag,
   student: Student | null,
@@ -84,8 +113,11 @@ export function flagView(
   report: Report | null,
   /** Possible AI: the card is beyond the weekly limit — shown folded, below the strongest. */
   overLimit = false,
+  /** Possible AI: the student's newest class sample, to read next to the report. */
+  classSample: ClassSample | null = null,
 ): Record<string, unknown> {
   return {
+    classSample: classSample ? classSampleView(classSample, new Date()) : null,
     id: f.id,
     kind: f.kind,
     kinds: kindsOf(f),

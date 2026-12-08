@@ -150,4 +150,10 @@ describe('http log', () => {
     // Counted features are not text: they stay readable.
     expect(json).toContain('pivotal');
   });
+  it("never prints a photo of a student's sheet", () => {
+    expect(redact({ image: 'QUJD'.repeat(1000), mediaType: 'image/jpeg' })).toEqual({
+      image: '[secret]',
+      mediaType: 'image/jpeg',
+    });
+  });
 });

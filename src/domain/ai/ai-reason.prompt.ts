@@ -48,6 +48,17 @@ const MARKER_TEXT: Record<string, string> = {
 };
 
 /** The same sentence by code — the fake adapter's answer and the fallback when the model fails. */
+/** The card of a student whose own reports have always been clean (`clean-profile`). */
+export const CLEAN_PROFILE_REASON =
+  'Текст почти без ошибок, и так во всех его отчётах. Проверьте один раз в классе: если он пишет так сам, отметьте ложную тревогу, и проверка для него отключится.';
+
+/** The card of the strong signal of §3.7: errors in the class sample, none in the report. */
+export function sampleReason(sampleErrors: number, groups: number): string {
+  const rate = String(Math.round(sampleErrors * 10) / 10).replace('.', ',');
+  const more = groups >= 2 ? ' Отличаются также стиль или лексика.' : '';
+  return `В классе пишет с ошибками (${rate} на 100 слов), а в этом отчёте их почти нет.${more}`;
+}
+
 export function reasonByRule(facts: {
   groups: string[];
   /** The card was made by a very clean report alone. */

@@ -6,7 +6,16 @@ export { HttpLogLevel, parseHttpLogLevel } from '../../../common/http-log-level'
 import type { HttpLogLevel } from '../../../common/http-log-level';
 
 /** Credentials and one-time codes: never in the log, whatever the level. */
-const SECRET_KEYS = new Set(['initdata', 'hash', 'token', 'code', 'password', 'authorization']);
+const SECRET_KEYS = new Set([
+  'initdata',
+  'hash',
+  'token',
+  'code',
+  'password',
+  'authorization',
+  // A photo of a student's handwriting (base64): megabytes of personal data.
+  'image',
+]);
 /** Students' reports and retellings are personal data (CLAUDE.md): only their length is logged. */
 const TEXT_KEYS = new Set([
   'text',

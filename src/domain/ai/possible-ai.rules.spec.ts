@@ -7,6 +7,7 @@ import {
   judge,
   Measured,
   pickFragment,
+  sampleNeed,
   styleMarkers,
 } from './possible-ai.rules';
 import { styleOf, tenseOf } from './style-markers';
@@ -156,6 +157,154 @@ describe('Possible AI rules (ТЗ v3 §3)', () => {
       'ADVANCED',
     );
     expect(judge(usual({ errorsPer100: 0, errorCats: {} }), [], strong).flagged).toBe(false);
+  });
+
+  it('a profile that is clean itself is checked against the level norm until the teacher decides', () => {
+    // Every report so far is nearly clean: his own writing, or never his own — text cannot tell.
+    const own = buildProfile(
+      [0.4, 0.9, 1.2, 0.5, 2].map((e) => usual({ errorsPer100: e })),
+      'ADVANCED',
+    );
+    const level = { levelUsual: 5.6 };
+    const card = judge(usual({ errorsPer100: 0.5, errorCats: {} }), [], own, level);
+    expect(card.flagged).toBe(true);
+    expect(card.trigger).toBe('clean-profile');
+    expect(card.errors).toMatchObject({ now: 0.5, usual: 1, level: 5.6 });
+    // A real change against a usual that is not clean weighs more than an unchecked profile.
+    const changed = judge(
+      usual({ errorsPer100: 0.5, errorCats: {} }),
+      [],
+      buildProfile(five, 'ADVANCED'),
+      level,
+    );
+    expect(changed.trigger).toBe('clean');
+    expect(changed.weight).toBeGreaterThan(card.weight);
+
+    const clean = usual({ errorsPer100: 0.5, errorCats: {} });
+    // Dismissed once = his own writing: never again.
+    expect(judge(clean, [], own, { ...level, cleared: true }).flagged).toBe(false);
+    // One card a week: while one waits for the teacher, the next clean report adds none.
+    expect(judge(clean, [], own, { ...level, pending: true }).flagged).toBe(false);
+    // Not clean enough, or too short, is no card here either.
+    expect(judge(usual({ errorsPer100: 1.8, errorCats: {} }), [], own, level).flagged).toBe(false);
+    expect(
+      judge(usual({ errorsPer100: 0, errorCats: {}, words: 45 }), [], own, level).flagged,
+    ).toBe(false);
+    // The switch.
+    const cfg = globalConfig.ai.possibleAi.clean;
+    cfg.verifyOwn = false;
+    try {
+      expect(judge(clean, [], own, level).flagged).toBe(false);
+    } finally {
+      cfg.verifyOwn = true;
+    }
+  });
+
+  it('errors in class and none in the report is the strong signal; the usual stays the reports own (§3.7)', () => {
+    // Five reports with next to no errors; in class he makes twelve per hundred words.
+    const cleanReports = [0.4, 0.9, 0, 0.5, 0.2].map((e) => usual({ errorsPer100: e }));
+    const inClass = usual({ errorsPer100: 12.1 });
+    const profile = buildProfile(cleanReports, 'ADVANCED', inClass);
+    expect(profile.basis).toBe('profile');
+    // The class rate is not mixed into the usual: 0.4 is what his reports are like.
+    expect(profile.errorsPer100).toBe(0.4);
+    expect(profile.sample).toEqual({ errorsPer100: 12.1 });
+
+    const report = usual({ errorsPer100: 0.3, errorCats: {} });
+    const level = { levelUsual: 5.6 };
+    const card = judge(report, [], profile, level);
+    expect(card.flagged).toBe(true);
+    expect(card.trigger).toBe('sample');
+    expect(card.groups).toEqual([]);
+    // Alone it ranks with two groups and above every clean card.
+    const honest = buildProfile(five, 'ADVANCED');
+    expect(card.weight).toBeGreaterThanOrEqual(20);
+    expect(card.weight).toBeGreaterThan(judge(report, [], honest).weight);
+    // An earlier "false alarm" on a clean card does not outweigh a measured text of his own…
+    expect(judge(report, [], profile, { ...level, cleared: true }).trigger).toBe('sample');
+    // …a "false alarm" on a card made with this very sample does: he writes clean at home.
+    expect(judge(report, [], profile, { ...level, sampleCleared: true }).flagged).toBe(false);
+    // One card a week, not one per clean report.
+    expect(judge(report, [], profile, { ...level, pending: true }).flagged).toBe(false);
+  });
+
+  it('a class sample does not turn an unchanged report into a drop', () => {
+    // He makes about three errors per hundred at home, always has; twelve in class.
+    const steady = [2.8, 3.2, 3, 3.1, 2.9].map((e) => usual({ errorsPer100: e }));
+    const withSample = buildProfile(steady, 'ADVANCED', usual({ errorsPer100: 12.1 }));
+    expect(withSample.errorsPer100).toBe(3);
+    // The same three errors, a dash and the present tense: one group (style), no card.
+    const same = usual({
+      errorsPer100: 3,
+      style: { ...usual().style, punct: 1, tense: 'PRESENT' },
+      errorCats: { ARTICLE: 2 },
+    });
+    const verdict = judge(same, [], withSample, { levelUsual: 5.6 });
+    expect(verdict.groups).not.toContain('A');
+    expect(verdict.flagged).toBe(false);
+  });
+
+  it('a clean class sample is the check itself: no "always clean" card for a student who writes clean in class', () => {
+    const cleanReports = [0.4, 0.9, 0, 0.5, 0.2].map((e) => usual({ errorsPer100: e }));
+    const report = usual({ errorsPer100: 0.3, errorCats: {} });
+    const level = { levelUsual: 5.6 };
+    expect(judge(report, [], buildProfile(cleanReports, 'ADVANCED'), level).trigger).toBe(
+      'clean-profile',
+    );
+    const inClass = usual({ errorsPer100: 1.5 });
+    expect(judge(report, [], buildProfile(cleanReports, 'ADVANCED', inClass), level).flagged).toBe(
+      false,
+    );
+  });
+
+  it('with a sample there is a profile from the first report; it weighs as three reports in the style', () => {
+    const inClass = usual({
+      errorsPer100: 9,
+      errorCats: { ARTICLE: 1, TENSE: 2 },
+      style: { ...usual().style, sentenceLen: 8, colloquial: 1 },
+    });
+    const alone = buildProfile([], 'INTERMEDIATE', inClass);
+    expect(alone.basis).toBe('profile');
+    expect(alone.reports).toBe(0);
+    // No reports yet: no usual rate of his own, so no group A — style, words and the sample.
+    expect(alone.errorsPer100).toBe(0);
+    // One article error in class is a typical one: the sample counts three times.
+    expect(alone.typical).toEqual(['TENSE', 'ARTICLE']);
+    expect(alone.sentenceLen).toBe(8);
+    // Two of three is enough, as with any profile of his own.
+    const card = judge(polished(), ['x1word', 'x2word', 'x3word'], alone);
+    expect(card.groups.length).toBeGreaterThanOrEqual(2);
+    expect(card.flagged).toBe(true);
+
+    const withReport = buildProfile(
+      [usual({ style: { ...usual().style, sentenceLen: 16 } })],
+      'INTERMEDIATE',
+      inClass,
+    );
+    // (8 × 3 + 16) / 4
+    expect(withReport.sentenceLen).toBe(10);
+  });
+
+  it('who should write a sample first: a confirmed card, always clean, an old sample, no profile', () => {
+    const none = {
+      fresh: false,
+      expired: false,
+      history: [] as ReturnType<typeof usual>[],
+      confirmedCard: false,
+      cleanProfileCard: false,
+      cleared: false,
+    };
+    const honest = [usual(), usual(), usual()];
+    const clean = [0.4, 0.9, 0].map((e) => usual({ errorsPer100: e }));
+    expect(sampleNeed({ ...none, history: honest })).toBeNull();
+    expect(sampleNeed({ ...none, history: honest, confirmedCard: true })).toBe('CONFIRMED');
+    expect(sampleNeed({ ...none, history: clean })).toBe('ALWAYS_CLEAN');
+    // The teacher said "his own writing": no sample is asked for.
+    expect(sampleNeed({ ...none, history: clean, cleared: true })).toBeNull();
+    expect(sampleNeed({ ...none, history: honest, expired: true })).toBe('EXPIRED');
+    expect(sampleNeed({ ...none, history: [usual()] })).toBe('FEW_REPORTS');
+    // A fresh sample answers every one of them.
+    expect(sampleNeed({ ...none, history: clean, confirmedCard: true, fresh: true })).toBeNull();
   });
 
   it('a first report is judged against the level norm; a student the teacher cleared is not', () => {

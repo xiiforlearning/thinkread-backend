@@ -51,6 +51,7 @@
     "date-fns": "^3.6.0",
     "date-fns-tz": "^3.2.0",
     "dotenv": "^16.4.5",
+    "express": "4.22.1",
     "nestjs-telegraf": "^2.9.0",
     "pg": "^8.13.1",
     "reflect-metadata": "^0.2.2",

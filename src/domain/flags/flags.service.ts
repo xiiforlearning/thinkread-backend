@@ -146,15 +146,18 @@ export class FlagsService {
    * the student's usual, and the flag stops firing for exactly the student it is about).
    * `cleared`: a clean card was dismissed and none confirmed — clean is how this student
    * writes, the level norm must not flag him again.
+   * `raised`: every card with the day it was made, decided or not — the checks that repeat
+   * by nature give one card a week, and a quick decision must not earn the teacher more.
+   * `sampleCleared`: the days (`writtenOn`) of the class samples whose `sample` card was
+   * dismissed and none confirmed — with that sample the signal is off.
    */
-  async aiDecisions(studentId: string): Promise<{ confirmed: Set<string>; cleared: boolean }> {
-    const rows = await this.flags.find({
-      where: {
-        studentId,
-        kind: FlagKind.POSSIBLE_AI,
-        status: In([FlagStatus.CONFIRMED, FlagStatus.DISMISSED]),
-      },
-    });
+  async aiDecisions(studentId: string): Promise<{
+    confirmed: Set<string>;
+    cleared: boolean;
+    raised: Array<{ reportId: string | null; at: Date }>;
+    sampleCleared: string[];
+  }> {
+    const rows = await this.flags.find({ where: { studentId, kind: FlagKind.POSSIBLE_AI } });
     const confirmed = new Set(
       rows
         .filter((r) => r.status === FlagStatus.CONFIRMED)
@@ -162,9 +165,59 @@ export class FlagsService {
         .filter((id): id is string => id !== null),
     );
     const dismissedClean = rows.some(
-      (r) => r.status === FlagStatus.DISMISSED && r.details?.possibleAi?.trigger === 'clean',
+      (r) =>
+        r.status === FlagStatus.DISMISSED &&
+        ['clean', 'clean-profile'].includes(r.details?.possibleAi?.trigger ?? ''),
     );
-    return { confirmed, cleared: dismissedClean && confirmed.size === 0 };
+    const sampleDay = (r: Flag): string | null =>
+      r.details?.possibleAi?.trigger === 'sample'
+        ? (r.details.possibleAi.sample?.writtenOn ?? null)
+        : null;
+    const days = (status: FlagStatus): string[] =>
+      rows
+        .filter((r) => r.status === status)
+        .map(sampleDay)
+        .filter((d): d is string => d !== null);
+    const sampleConfirmed = new Set(days(FlagStatus.CONFIRMED));
+    return {
+      confirmed,
+      cleared: dismissedClean && confirmed.size === 0,
+      raised: rows.map((r) => ({ reportId: r.reportId, at: r.createdAt })),
+      sampleCleared: [...new Set(days(FlagStatus.DISMISSED))].filter(
+        (d) => !sampleConfirmed.has(d),
+      ),
+    };
+  }
+
+  /**
+   * A class sample was taken back (entered for the wrong student, say): the open cards that
+   * exist only because of it are closed as false alarms — they speak of a text that is gone.
+   */
+  async dismissSampleCards(studentId: string, writtenOn: string): Promise<number> {
+    const rows = await this.flags.find({
+      where: { studentId, kind: FlagKind.POSSIBLE_AI, status: FlagStatus.NEW },
+    });
+    const ids = rows
+      .filter(
+        (r) =>
+          r.details?.possibleAi?.trigger === 'sample' &&
+          r.details.possibleAi.sample?.writtenOn === writtenOn,
+      )
+      .map((r) => r.id);
+    if (ids.length > 0)
+      await this.flags.update(
+        { id: In(ids) },
+        { status: FlagStatus.DISMISSED, reviewedAt: new Date() },
+      );
+    return ids.length;
+  }
+
+  /** Every Possible AI card of these students, any status — one query. */
+  aiCardsOf(studentIds: readonly string[]): Promise<Flag[]> {
+    if (studentIds.length === 0) return Promise.resolve([]);
+    return this.flags.find({
+      where: { studentId: In([...studentIds]), kind: FlagKind.POSSIBLE_AI },
+    });
   }
 
   /** The Possible AI card of a report, if there is one. */

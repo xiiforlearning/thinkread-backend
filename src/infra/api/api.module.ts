@@ -24,6 +24,7 @@ import { AdminNoReportController } from './admin/no-report.controller';
 import { AdminOpsController } from './admin/ops.controller';
 import { AdminOverviewController } from './admin/overview.controller';
 import { AdminReportsController } from './admin/reports.controller';
+import { AdminSamplesController } from './admin/samples.controller';
 import { AdminScopeService } from './admin/scope';
 import { AdminSettingsController } from './admin/settings.controller';
 import { AdminStudentsController } from './admin/students.controller';
@@ -75,6 +76,7 @@ import { MeWordsController } from './me/words.controller';
     AdminStudentsController,
     AdminFlagsController,
     AdminNoReportController,
+    AdminSamplesController,
     AdminGroupsController,
     AdminWordListsController,
     AdminSettingsController,
