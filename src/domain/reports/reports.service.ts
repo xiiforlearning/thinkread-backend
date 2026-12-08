@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, LessThan, Not, Repository } from 'typeorm';
+import { In, LessThan, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { addDays, format } from 'date-fns';
 import { toZonedTime } from 'date-fns-tz';
 import { ErrorCode, ErrorLevel, ServiceCode } from '../../common/codes';
@@ -25,6 +25,8 @@ export interface ReadingReportInput {
 }
 
 /** Where the report came from: the message it was parsed from. */
+import { InputStats } from './input-stats';
+
 export interface ReportOrigin {
   now: Date;
   timeZone: string;
@@ -32,6 +34,8 @@ export interface ReportOrigin {
   forwarded: boolean;
   /** Confirmed by the student with an empty word list. */
   noNewWords?: boolean;
+  /** The Mini App's typing counters for this text. */
+  input?: InputStats | null;
 }
 
 export interface WeekProgress {
@@ -88,6 +92,7 @@ export class ReportsService {
         weekStart: weekStart(origin.now, origin.timeZone),
         slot: slotOf(origin.now, origin.timeZone),
         isForwarded: origin.forwarded,
+        inputStats: origin.input ?? null,
       }),
     );
   }
@@ -132,6 +137,7 @@ export class ReportsService {
         weekStart: weekStart(origin.now, origin.timeZone),
         slot: slotOf(origin.now, origin.timeZone),
         isForwarded: origin.forwarded,
+        inputStats: origin.input ?? null,
       }),
     );
   }
@@ -227,10 +233,12 @@ export class ReportsService {
   async countsByWeek(
     studentIds: string[],
     weekStarts: string[],
+    /** Count only windows up to this one — the closed windows of a running week. */
+    maxSlot?: number,
   ): Promise<Map<string, { reading: number; listening: number }>> {
     const out = new Map<string, { reading: number; listening: number }>();
     if (studentIds.length === 0 || weekStarts.length === 0) return out;
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('r')
       .select('r.student_id', 'studentId')
       .addSelect('r.week_start', 'weekStart')
@@ -241,13 +249,14 @@ export class ReportsService {
       .andWhere('r.week_start IN (:...weekStarts)', { weekStarts })
       .groupBy('r.student_id')
       .addGroupBy('r.week_start')
-      .addGroupBy('r.type')
-      .getRawMany<{
-        studentId: string;
-        weekStart: string | Date;
-        type: ReportType;
-        count: string;
-      }>();
+      .addGroupBy('r.type');
+    if (maxSlot !== undefined) qb.andWhere('COALESCE(r.slot, 0) <= :maxSlot', { maxSlot });
+    const rows = await qb.getRawMany<{
+      studentId: string;
+      weekStart: string | Date;
+      type: ReportType;
+      count: string;
+    }>();
     for (const row of rows) {
       const key = `${row.studentId}|${weekKeyOf(row.weekStart)}`;
       const cell = out.get(key) ?? { reading: 0, listening: 0 };
@@ -425,6 +434,38 @@ export class ReportsService {
       order: { createdAt: 'DESC' },
       take: limit,
     });
+  }
+
+  /**
+   * The student's reports of both types handed in before `before`, newest first — the history
+   * a report is compared with (ТЗ v3: the profile is the last measured reports, any type).
+   */
+  recentAny(studentId: string, before: Date, limit: number, excludeId?: string): Promise<Report[]> {
+    return this.repo.find({
+      where: {
+        studentId,
+        createdAt: LessThan(before),
+        ...(excludeId ? { id: Not(excludeId) } : {}),
+      },
+      order: { createdAt: 'DESC' },
+      take: limit,
+    });
+  }
+
+  /** Reports with prose that were not measured the v3 way yet, newest first — the backfill. */
+  unmeasured(limit: number): Promise<Report[]> {
+    return this.unmeasuredQuery().orderBy('r.created_at', 'DESC').take(limit).getMany();
+  }
+
+  countUnmeasured(): Promise<number> {
+    return this.unmeasuredQuery().getCount();
+  }
+
+  private unmeasuredQuery(): SelectQueryBuilder<Report> {
+    return this.repo
+      .createQueryBuilder('r')
+      .where("(r.ai_metrics IS NULL OR r.ai_metrics->>'v' IS DISTINCT FROM '3')")
+      .andWhere('length(r.raw_text) >= 150');
   }
 
   private invalid(field: string, value: unknown): AppError {

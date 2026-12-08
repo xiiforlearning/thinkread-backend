@@ -1,12 +1,15 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { AiPurpose } from '../ai-log/ai-usage.entity';
+import { AI_REASON_SYSTEM_PROMPT, AI_REASON_TOOL } from './ai-reason.prompt';
 import { AUTHENTICITY_SYSTEM_PROMPT, VERDICT_TOOL } from './authenticity.prompt';
 import { ENRICH_SYSTEM_PROMPT, ENRICH_TOOL } from './enrichment.prompt';
 import { PARENT_REPORT_SYSTEM_PROMPT, PARENT_REPORT_TOOL } from './parent-report.prompt';
 import { PARSE_SYSTEM_PROMPT, parseTool } from './report-intake.prompt';
+import { REPORT_ERRORS_SYSTEM_PROMPT, REPORT_ERRORS_TOOL } from './report-errors.prompt';
 import { REPORT_WORDS_SYSTEM_PROMPT, REPORT_WORDS_TOOL } from './report-words.prompt';
 import { SENTENCE_SYSTEM_PROMPT, SENTENCE_TOOL } from './sentence-check.prompt';
 import {
+  aiReason,
   enrich,
   fillSchema,
   gradeSentence,
@@ -15,6 +18,7 @@ import {
   parentReport,
   parseListening,
   parseReading,
+  reportErrors,
   reportWords,
   schemaProps,
   schoolReply,
@@ -104,6 +108,30 @@ export const AI_SKILLS: AiSkill[] = [
     example:
       'Уровень студента: Upper-Intermediate, метод: подкаст без транскрипта.\nНовый отчёт: слушал 6 Minute English про сон, 70% → 88%. The episode was about why we sleep. The hosts said a nap helps memory.\nПредыдущие отчёты: …',
     simulate: verdict,
+  },
+  {
+    name: 'report_errors',
+    title: 'Ошибки отчёта (Possible AI)',
+    purpose: AiPurpose.AUTHENTICITY,
+    description:
+      'PossibleAiService.measure после сохранения отчёта (ТЗ v3): каждая языковая ошибка связного текста с дословной цитатой и категорией (артикли, предлоги, времена…), время повествования и уровень CEFR слов, которых нет в открытом списке. Вердикта нет: код проверяет цитаты, считает ошибки на 100 слов и сравнивает с профилем студента.',
+    system: REPORT_ERRORS_SYSTEM_PROMPT,
+    tool: REPORT_ERRORS_TOOL,
+    example:
+      '{"text":"I read 15 page of book. Yesterday he go to school and she don\'t know becouse it was late.","unknown_words":["pivotal"]}',
+    simulate: reportErrors,
+  },
+  {
+    name: 'ai_reason',
+    title: 'Причина карточки Possible AI',
+    purpose: AiPurpose.AUTHENTICITY,
+    description:
+      'PossibleAiService.reason, только когда правило «2 из 3» уже сработало: признаки, посчитанные кодом → одно предложение для учителя. Ничего не решает и не обвиняет.',
+    system: AI_REASON_SYSTEM_PROMPT,
+    tool: AI_REASON_TOOL,
+    example:
+      '{"groups":["A","C"],"errors":{"now":0.9,"usual":7.4,"typicalGone":["ARTICLE","TENSE"]},"aboveLevel":["seemingly","pivotal","underscores"],"style":[{"id":"NO_COLLOQUIAL"}]}',
+    simulate: aiReason,
   },
   {
     name: 'spot_check_grade',

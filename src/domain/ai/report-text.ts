@@ -44,13 +44,25 @@ function isListLine(line: string): boolean {
 }
 
 /**
+ * "…and he went home. New words: reveal - раскрывать, walnut - орех": every fifth report has
+ * the list heading in the middle of a line. A line break before it lets the list be dropped
+ * like any other — otherwise the list is counted as prose (more words, fewer errors per 100).
+ */
+const INLINE_LIST_MARKER =
+  /([^\n])[ \t]*((?:new|unknown)\s+words|новые\s+слова|vocabulary|слова)(?=\s*[:\-—])/gi;
+
+function splitInlineList(text: string): string {
+  return text.replace(INLINE_LIST_MARKER, '$1\n$2');
+}
+
+/**
  * The connected prose of a report: lines that read as sentences, without the "New words"
  * section and other list lines. This is what style is judged on; a word list is not prose.
  */
 export function proseOf(text: string): string {
   const out: string[] = [];
   let inList = false;
-  for (const raw of text.split(/\r?\n|\r/)) {
+  for (const raw of splitInlineList(text).split(/\r?\n|\r/)) {
     const line = raw.trim();
     if (!line) continue;
     if (LIST_MARKER.test(line)) {

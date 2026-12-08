@@ -22,7 +22,13 @@ import { FlagsService } from '../../../domain/flags/flags.service';
 import { Group, groupTitle } from '../../../domain/groups/group.entity';
 import { GroupsService } from '../../../domain/groups/groups.service';
 import { MembershipService } from '../../../domain/membership/membership.service';
-import { recentWeekStarts } from '../../../domain/norms/week';
+import {
+  closedSlots,
+  normDue,
+  recentWeekStarts,
+  shareMeeting,
+  slotsPerWeek,
+} from '../../../domain/norms/week';
 import { ReportsService } from '../../../domain/reports/reports.service';
 import { healthOf, silentDays } from '../../../domain/students/health';
 import { displayNameOf } from '../../../domain/students/name-validation';
@@ -104,11 +110,16 @@ export class AdminGroupsController {
     const norms = globalConfig.norms;
     const cell = (id: string, w: string): { reading: number; listening: number } =>
       counts.get(`${id}|${w}`) ?? { reading: 0, listening: 0 };
+    // The running week is measured by its closed windows, last week by the whole norm.
+    const closed = closedSlots(week, now, this.config.timezone);
+    const closedCounts = await this.reports.countsByWeek(ids, [week], closed);
     const rate = (w: string, pick: 'reading' | 'listening'): number => {
-      if (ids.length === 0) return 0;
       const norm = pick === 'reading' ? norms.readingPerWeek : norms.listeningPerWeek;
-      return (
-        Math.round((ids.filter((id) => cell(id, w)[pick] >= norm).length / ids.length) * 100) / 100
+      if (w !== week) return shareMeeting(ids, (id) => cell(id, w)[pick], norm);
+      return shareMeeting(
+        ids,
+        (id) => closedCounts.get(`${id}|${w}`)?.[pick] ?? 0,
+        normDue(norm, closed),
       );
     };
     let reportsThisWeek = 0;
@@ -151,6 +162,8 @@ export class AdminGroupsController {
           reading: rate(week, 'reading'),
           listening: rate(week, 'listening'),
           students: ids.length,
+          windowsClosed: closed,
+          windows: slotsPerWeek(),
         },
       }),
       stats: {
@@ -211,30 +224,36 @@ export class AdminGroupsController {
       this.scope.visibleStudents(scope, [StudentStatus.ACTIVE]),
     ]);
     const ids = active.map((s) => s.id);
+    // Measured by the closed windows of the running week (0% until Sunday night otherwise).
+    const closed = closedSlots(week, now, this.config.timezone);
     const [byStudent, counts, memberCounts] = await Promise.all([
       this.students.memberGroupIdsFor(ids),
-      this.reports.countsByWeek(ids, [week]),
+      this.reports.countsByWeek(ids, [week], closed),
       this.students.memberCountsByGroup(),
     ]);
     const staffName = new Map(staff.map((s) => [s.telegramUserId, s.name]));
     const norms = globalConfig.norms;
     return groups.map((g) => {
       const members = active.filter((s) => (byStudent.get(s.id) ?? []).includes(g.chatId));
-      const met = (pick: 'reading' | 'listening'): number => {
-        if (members.length === 0) return 0;
-        const norm = pick === 'reading' ? norms.readingPerWeek : norms.listeningPerWeek;
-        const n = members.filter(
-          (m) => (counts.get(`${m.id}|${week}`)?.[pick] ?? 0) >= norm,
-        ).length;
-        return Math.round((n / members.length) * 100) / 100;
-      };
+      const met = (pick: 'reading' | 'listening'): number =>
+        shareMeeting(
+          members.map((m) => m.id),
+          (id) => counts.get(`${id}|${week}`)?.[pick] ?? 0,
+          normDue(pick === 'reading' ? norms.readingPerWeek : norms.listeningPerWeek, closed),
+        );
       return groupView(g, {
         members: memberCounts.get(g.chatId) ?? members.length,
         teachers: g.teacherTelegramIds.map((id) => ({
           telegramUserId: id,
           name: staffName.get(id) ?? null,
         })),
-        week: { reading: met('reading'), listening: met('listening'), students: members.length },
+        week: {
+          reading: met('reading'),
+          listening: met('listening'),
+          students: members.length,
+          windowsClosed: closed,
+          windows: slotsPerWeek(),
+        },
       });
     });
   }

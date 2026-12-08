@@ -22,8 +22,8 @@ Registration (first and last name) happens in the Mini App. The dialog `AgentSer
 tools stay in the code for the teacher's per-student chat and as a fallback, but no student
 traffic goes through them.
 
-**Current stage:** stages 6–8 done — REST API (`/auth/*`, all `/me/*` including cards,
-`/admin/*`), the Mini App and the web dashboard (repo `thinkread-frontend`) on it, scheduled
+**Current stage:** flags v3 («Два флага», see "Flags v3" below) on top of stages 6–8: REST API
+(`/auth/*`, all `/me/*` including cards, `/admin/*`), the Mini App and the web dashboard (repo `thinkread-frontend`) on it, scheduled
 reminders, the Monday summary with the `NORM_MISSED_WEEK` flag, the teacher's AI chat and the
 parents' report (`domain/notify`, `infra/scheduler`, `TeacherChatService`). Next: production
 rollout (hosting, the real bot, `AI_MODE=anthropic`) and polishing with the customer.
@@ -175,7 +175,7 @@ rollout (hosting, the real bot, `AI_MODE=anthropic`) and polishing with the cust
   `FlagKind.NORM_MISSED_WEEK` = no reports at all in a week; `AiPurpose.TEACHER_CHAT` for the
   teacher's per-student AI chat (stage 7). Enum changes need a hand-written CHECK rewrite in the
   migration — TypeORM does not diff CHECK expressions.
-- `AuthenticityService` (in `domain/ai`) runs after a save via `checkLater()` — fire-and-forget,
+- `AuthenticityService` (in `domain/ai`) runs after a save via `checkLater()` (first the Possible AI check, then the legacy checks) — fire-and-forget,
   never awaited by the tool. The model never judges (teacher's decisions of 02.11.2026, F1–F5):
   one forced-tool call `report_evidence` returns **observations with exact quotes** — content
   findings (`GENERIC_RETELLING`, `REPEATED_RETELLING`, the latter with a quote from the earlier
@@ -199,6 +199,89 @@ rollout (hosting, the real bot, `AI_MODE=anthropic`) and polishing with the cust
   episode", WRONG only a contradiction; it returns `evidence`, kept when `findQuote` finds it,
   and the flag's `details.spotCheck = { question, answer, verdict, quote }` shows all three on
   the card.
+
+### Flags v3 — «Два флага» (ТЗ 27.11.2026, decisions 01.12.2026)
+
+- **Two flags are in use: Possible AI and No report.** `globalConfig.flags.activeKinds`
+  (`['POSSIBLE_AI']`) is the switch: `FlagsService.raise()` is a no-op for any other kind, lists
+  and counters see only the kinds in use (`visibility: 'active' | 'disabled' | 'all'`,
+  `GET /admin/flags?kinds=disabled` shows the old cards), `AuthenticityService.legacyCheck`
+  does not call the model while none of its kinds is on, a planted spot check is neither
+  created nor shown. Nothing was deleted: a kind comes back by adding its name to the list
+  (the teacher's decision only). Everything in "Reports and flags" above about
+  GENERIC / REPEATED / STYLE_MISMATCH / TOO_POLISHED / PCT_JUMP / FORWARDED / spot checks /
+  NO_NEW_WORDS / NORM_MISSED_WEEK describes those switched-off kinds.
+- **Statuses:** `CONFIRMED` (the teacher checked in class and it held) and `DISMISSED` (false
+  alarm) are the decisions; `REVIEWED` is the legacy "seen" of old cards and is not set any
+  more. Only CONFIRMED (and legacy REVIEWED) takes a student out of the week's Top 3.
+- **Possible AI** (`domain/ai/possible-ai.service.ts`, rules in `possible-ai.rules.ts`, config
+  `globalConfig.ai.possibleAi` — every threshold lives there). Two steps, no opinion from the
+  model: `measure()` — one forced-tool call `report_errors` (`report-errors.prompt.ts`) returns
+  every language error of the prose with an exact quote and a category (ARTICLE, PREPOSITION,
+  TENSE, AGREEMENT, SPELLING, WORD_ORDER, WORD_FORM, WORD_CHOICE; MECHANICS is counted apart),
+  the narrative tense and the CEFR level of the words the open list does not know; code
+  verifies the quotes (`findQuote`), counts errors per 100 words, the style features
+  (`style-markers.ts`: sentence length, colloquial marks, bookish linkers, dashes, a closing
+  moral, tense) and the words above the level (`words/cefr.ts` + `cefr-list.ts`, the open
+  CEFR-J / Octanove lists; then `word_lexicon`; then the model for the rest). The result is
+  `reports.ai_metrics` with `v: 3` — **only v3 metrics are comparable; a profile is built from
+  them alone.** `assess()` — the profile = the last 5 measured reports of both types
+  (`buildProfile`; fewer than 3 → the level's norm and all three groups needed), then
+  `judge()`: group A (errors ≤ 50 % of the usual and ≥ 3 per 100 fewer; off when the student
+  usually makes < 2), group B (≥ 2 style markers that depart from the profile), group C (≥ 3
+  above-level words that are new for the student — not in earlier reports, the dictionary or
+  this report's New words; quoted text and names are skipped). Two groups of three = a card,
+  three = "high attention"; under 40 words of prose a report is not judged. Only then
+  `ai_reason` words the reason in one sentence (rule-based fallback). The card is
+  `FlagsService.upsertPossibleAi` (its own card, never merged), `details.possibleAi` carries
+  groups, weight, numbers, the highlighted fragment, the words to ask about.
+- **Clean report (08.12.2026, the teacher's seven confirmed cases):** a very clean report is a
+  card by itself — `ai.possibleAi.clean`: at most 1 error per 100 words in ≥ 50 words of prose
+  while the student's usual (or, without a profile, the level norm) is ≥ 4
+  (`Verdict.trigger = 'clean'`, `details.possibleAi.trigger`). The confirmed students had no
+  second group to show — short clean texts from the first report on — and the two-of-three
+  rule caught none of them; on the replay this adds about four cards a week and raises none
+  on their later honest reports. The teacher's decisions teach the rule
+  (`FlagsService.aiDecisions`): a CONFIRMED report is left out of the profile, so the
+  student's "usual" does not become clean; a DISMISSED clean card with nothing confirmed
+  means clean is the student's own writing — the level norm does not flag him again
+  (`judge(..., { cleared })`). What text alone cannot catch (a retyped text with typos, a
+  made-up word list, a report under 40 words) needs the class sample of §3.7 — not built yet.
+- **Owner settings:** five of the thresholds are in `EDITABLE_SETTINGS` (Settings screen of
+  the dashboard, with ranges): `ai.possibleAi.weeklyLimit`, `aboveLevelWords`,
+  `style.minMarkers`, `errors.minDrop`, `clean.maxErrors`. The rest stay in code. A change
+  applies to reports handed in after it; existing cards are not recomputed.
+- **Weekly limit:** `ai.possibleAi.weeklyLimit` (8) cards a week for the school.
+  `FlagsService.overLimitIds()` keeps decided cards in place and gives the free places to NEW
+  cards by `weight` (groups first, then how far each sign went); the rest are served with
+  `overLimit: true` and shown folded; the overview counter, the per-student badges
+  (`countNewByStudent`) and the Monday summary skip them.
+- **Backfill:** `GET /admin/reports/unmeasured`, `POST /admin/reports/remeasure` (owner) —
+  measures older reports the v3 way in the background, no cards for old reports.
+- **Offline replay** on a real export: a script kept outside the repository (students' texts),
+  run through `AI_MODE=claude-cli`.
+- **No report** (§4) is a table, not cards: `GET /admin/no-report?week=this|last`
+  (`AdminNoReportController`) lists who did not meet the norm — last week is final from Monday
+  00:00, the running week lists who is already behind by the closed windows — with
+  `presentations` marks (`PresentationsService`: `POST /admin/students/:id/presentations
+  { action: assign | done, date? }`, `DELETE /admin/presentations/:id` to take a mark back).
+  Bookkeeping only: nothing is sent to students or parents.
+- **Weekly norm mid-week** (§5): the dashboard's rates for the running week are "on track by
+  the closed windows" — `closedSlots()`, `normDue()`, `shareMeeting()` in `norms/week.ts`,
+  `ReportsService.countsByWeek(ids, weeks, maxSlot)`; responses carry `windows` /
+  `windowsClosed` and the UI shows a dash before the first window closes.
+- **Typing tracker** (soft mode): the Mini App sends counters with the text
+  (`domain/reports/input-stats.ts` → `reports.input_stats`: typed / pasted / chunk characters,
+  typing time, deletions; never keys or text). `inputView()` adds the inserted share and the
+  speed; shown as one line in the report window and in a card, never a flag by itself.
+  `input.blockPaste` (owner setting, off) makes the Mini App refuse pastes and one-shot
+  insertions of `input.chunkChars` or more (keyboard clipboard, dictation).
+- **Staff names:** `staff_names` keeps the Telegram name of a teacher detected from a group
+  admin title (`AccessService.rememberName` — on refresh of the admin list, on a message to
+  the bot, on a Mini App sign-in), so the dashboard shows a name instead of `id N`.
+- Words typed on the confirmation screen ("add more") go through `report_words` together with
+  the report (`ReportIntakeService.polishTyped`): dictionary form, contextual translation,
+  the sentence — they used to be saved as typed.
 
 ### Cards (`domain/cards`)
 
@@ -260,7 +343,7 @@ rollout (hosting, the real bot, `AI_MODE=anthropic`) and polishing with the cust
 - `ReminderPlannerService.runCards()` / `runReports()` pick who gets a DM: active students only,
   norm not met, not reminded today on any channel (`RemindersService`, the AI's woven reminder
   counts), not in calm mode (`dialogState.tiredUntil`), not `dmBlocked`; each send is logged
-  `SCHEDULED` so re-runs are idempotent. Reports go out on `reminders.reportDays` (Thu, Sat).
+  `SCHEDULED` so re-runs are idempotent. Reports go out on `reminders.reportDays` (Tue, Thu, Sun).
   `RemindersCron` ticks every minute and fires each run once per local day within two hours after
   `reminders.cardsTime` / `reportsTime` (owner settings, read at run time).
 - `WeeklySummaryService.build()` = last week's rates with deltas, health, per-group rates, the

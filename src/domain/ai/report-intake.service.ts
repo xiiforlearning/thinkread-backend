@@ -36,6 +36,8 @@ import {
   parseTool,
 } from './report-intake.prompt';
 import { ReportWordsService } from './report-words.service';
+import { KeyedLock } from './student-lock';
+import { InputStats, mergeInput } from '../reports/input-stats';
 import { UsageService } from './usage.service';
 
 const MIN_SUMMARY_CHARS = 20;
@@ -83,6 +85,7 @@ export type IntakeResult =
 @Injectable()
 export class ReportIntakeService {
   private readonly logger = new Logger(ReportIntakeService.name);
+  private readonly confirming = new KeyedLock();
 
   constructor(
     @Inject(LLM_PORT) private readonly llm: LlmPort,
@@ -103,9 +106,10 @@ export class ReportIntakeService {
     text: string,
     now: Date,
     timeZone: string,
+    input: InputStats | null = null,
   ): Promise<IntakeResult> {
     await this.assertDailyLimit(student, type, now, timeZone);
-    return this.process(student, type, text.trim(), now);
+    return this.process(student, type, text.trim(), now, input);
   }
 
   /** The student answered the clarification: parse everything written so far. */
@@ -115,6 +119,7 @@ export class ReportIntakeService {
     answer: string,
     now: Date,
     timeZone: string,
+    input: InputStats | null = null,
   ): Promise<IntakeResult> {
     const draft = student.dialogState.reportDraft;
     if (
@@ -127,7 +132,13 @@ export class ReportIntakeService {
     }
     const type = this.typeOf(draft);
     await this.assertDailyLimit(student, type, now, timeZone);
-    return this.process(student, type, `${draft.text}\n\n${answer.trim()}`, now);
+    return this.process(
+      student,
+      type,
+      `${draft.text}\n\n${answer.trim()}`,
+      now,
+      mergeInput(draft.input ?? null, input),
+    );
   }
 
   /**
@@ -136,7 +147,22 @@ export class ReportIntakeService {
    * undefined = the extracted list minus duplicates. Fewer words than `norms.minWordsPerReport`
    * is refused; an empty list is accepted and marked "без новых слов".
    */
-  async confirm(
+  confirm(
+    student: Student,
+    draftId: string,
+    chosen: NewWordInput[] | undefined,
+    now: Date,
+    timeZone: string,
+  ): Promise<IntakeResult> {
+    // One confirmation of a student at a time: a double tap or a client retry waits for the
+    // first one, then meets the daily limit instead of saving the report twice (the model
+    // call for typed words makes the gap between the checks and the save seconds long).
+    return this.confirming.run(student.id, () =>
+      this.confirmNow(student, draftId, chosen, now, timeZone),
+    );
+  }
+
+  private async confirmNow(
     student: Student,
     draftId: string,
     chosen: NewWordInput[] | undefined,
@@ -154,7 +180,11 @@ export class ReportIntakeService {
     const fromDraft = (draft.words ?? []).filter(
       (w) => !w.duplicate && (!w.basic || globalConfig.words.autoAddBasic),
     );
-    const all = this.cleanWords(chosen ?? fromDraft, draft.words ?? []);
+    const polished = chosen ? await this.polishTyped(student, draft, chosen) : null;
+    const all = this.cleanWords(
+      polished?.inputs ?? fromDraft,
+      polished?.draftWords ?? draft.words ?? [],
+    );
     // The daily cap (W4): the words beyond it are left out, the student is told how many.
     const room = await this.words.dailyRoom(student.id, now, timeZone);
     const words = all.slice(0, room);
@@ -180,6 +210,7 @@ export class ReportIntakeService {
       rawText: draft.text,
       forwarded: false,
       noNewWords: words.length === 0,
+      input: draft.input ?? null,
     };
     const newWords = words.map((w) => w.word);
     const report =
@@ -250,6 +281,7 @@ export class ReportIntakeService {
     type: ReportType,
     rawText: string,
     now: Date,
+    input: InputStats | null = null,
   ): Promise<IntakeResult> {
     // A message sent twice or a clarification answered twice must not read as a "repeated
     // retelling" or inflate the text: the student's duplicates are dropped before anything else.
@@ -265,6 +297,7 @@ export class ReportIntakeService {
         missingFields: missing,
         createdAt: now.toISOString(),
         stage: 'CLARIFY',
+        input,
       };
       await this.students.patchDialogState(student, { reportDraft: draft });
       return {
@@ -296,6 +329,7 @@ export class ReportIntakeService {
       })),
       hasList: extracted.hasList,
       droppedWords: extracted.dropped,
+      input,
     };
     await this.students.patchDialogState(student, { reportDraft: draft });
     return this.confirmView(draft);
@@ -319,6 +353,54 @@ export class ReportIntakeService {
    * draft knows about a word (the contextual translation, the student's sentence) is attached
    * when the screen sent the word without it.
    */
+  /**
+   * Words the student typed on the confirmation screen ("add more") get the same treatment as
+   * the list in the report: dictionary form, a translation by the context when none was typed,
+   * the sentence of the retelling. They used to go into the dictionary exactly as typed
+   * ("Soppose", "Safer"). One more forced-tool call, only when something was typed; a model
+   * outage or an answer with fewer words than were typed keeps them all as typed — nothing is
+   * dropped.
+   */
+  private async polishTyped(
+    student: Student,
+    draft: ReportDraft,
+    chosen: NewWordInput[],
+  ): Promise<{ inputs: NewWordInput[]; draftWords: DraftWord[] }> {
+    const draftWords = draft.words ?? [];
+    const known = new Set(draftWords.map((w) => lemmaOf(w.word)));
+    const isTyped = (w: NewWordInput): boolean => !known.has(lemmaOf(displayWord(w.word)));
+    const typed = chosen.filter(isTyped);
+    if (typed.length === 0) return { inputs: chosen, draftWords };
+    const list = typed
+      .map((w) => (w.translation ? `${w.word} — ${w.translation}` : w.word))
+      .join('\n');
+    const extracted = await this.reportWords.extract(
+      student,
+      `${draft.text}\n\nNew words:\n${list}`,
+    );
+    const fresh = extracted.items.filter((i) => !known.has(lemmaOf(i.word)));
+    // All or nothing: a typed word the model did not give back must not vanish silently.
+    if (fresh.length !== typed.length || extracted.dropped > 0)
+      return { inputs: chosen, draftWords };
+    return {
+      inputs: [
+        ...chosen.filter((w) => !isTyped(w)),
+        ...fresh.map((i) => ({ word: i.word, translation: i.translation })),
+      ],
+      draftWords: [
+        ...draftWords,
+        ...fresh.map((i) => ({
+          word: i.word,
+          translation: i.translation,
+          duplicate: false,
+          suggested: i.suggested,
+          context: i.context,
+          basic: i.basic,
+        })),
+      ],
+    };
+  }
+
   private cleanWords(inputs: NewWordInput[], draftWords: DraftWord[]): NewWordInput[] {
     const known = new Map(draftWords.map((w) => [lemmaOf(w.word), w]));
     const seen = new Set<string>();

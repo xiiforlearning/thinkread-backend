@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import { AppConfigService } from '../../config/config.service';
 import { GroupsService } from '../groups/groups.service';
 import { Admin, AdminRole } from './admin.entity';
+import { StaffName } from './staff-name.entity';
 
 export type Role = AdminRole | 'STUDENT' | 'NONE';
 
@@ -27,6 +28,8 @@ export class AccessService {
   constructor(
     @InjectRepository(Admin)
     private readonly repo: Repository<Admin>,
+    @InjectRepository(StaffName)
+    private readonly names: Repository<StaffName>,
     private readonly config: AppConfigService,
     private readonly groups: GroupsService,
   ) {}
@@ -59,12 +62,18 @@ export class AccessService {
    * each one teaches.
    */
   async listStaff(): Promise<StaffMember[]> {
-    const [admins, groups] = await Promise.all([this.repo.find(), this.groups.findAllActive()]);
+    const [admins, groups, seen] = await Promise.all([
+      this.repo.find(),
+      this.groups.findAllActive(),
+      this.names.find(),
+    ]);
+    const seenName = new Map(seen.map((n) => [n.telegramUserId, n.name]));
     const byId = new Map<number, StaffMember>();
     for (const a of admins) {
       byId.set(a.telegramUserId, {
         telegramUserId: a.telegramUserId,
-        name: a.name,
+        // The name the owner typed wins; Telegram's own name fills the gap.
+        name: a.name ?? seenName.get(a.telegramUserId) ?? null,
         role: a.role,
         granted: true,
         groups: [],
@@ -74,7 +83,7 @@ export class AccessService {
       for (const id of g.teacherTelegramIds) {
         const row = byId.get(id) ?? {
           telegramUserId: id,
-          name: null,
+          name: seenName.get(id) ?? null,
           role: AdminRole.TEACHER,
           granted: false,
           groups: [],
@@ -84,6 +93,18 @@ export class AccessService {
       }
     }
     return [...byId.values()].filter((s) => s.telegramUserId !== this.config.adminTelegramId);
+  }
+
+  /**
+   * Keep the Telegram name of a staff member as last seen, so a teacher detected from a group
+   * admin title is shown by name, not by id. Never fails the caller.
+   */
+  async rememberName(telegramUserId: number, name: string | null): Promise<void> {
+    const clean = (name ?? '').trim().slice(0, 120);
+    if (!clean) return;
+    await this.names.upsert({ telegramUserId, name: clean }, ['telegramUserId']).catch(() => {
+      // A name is a nicety: a failed write must not break a sign-in or a refresh.
+    });
   }
 
   /** Grant (or rename) an explicit staff role. The env owner cannot be changed. */

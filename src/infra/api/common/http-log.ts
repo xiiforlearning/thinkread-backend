@@ -8,7 +8,17 @@ import type { HttpLogLevel } from '../../../common/http-log-level';
 /** Credentials and one-time codes: never in the log, whatever the level. */
 const SECRET_KEYS = new Set(['initdata', 'hash', 'token', 'code', 'password', 'authorization']);
 /** Students' reports and retellings are personal data (CLAUDE.md): only their length is logged. */
-const TEXT_KEYS = new Set(['text', 'summary', 'unclearparts']);
+const TEXT_KEYS = new Set([
+  'text',
+  'summary',
+  'unclearparts',
+  'rawtext',
+  // Fragments of a student's text quoted in flag cards.
+  'quote',
+  'previousquote',
+  'errorquotes',
+  'advancedquotes',
+]);
 const MAX_BODY_CHARS = 2000;
 const MAX_DEPTH = 8;
 

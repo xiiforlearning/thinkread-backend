@@ -11,6 +11,7 @@ import { WordsModule } from '../words/words.module';
 import { AgentService } from './agent.service';
 import { AuthenticityService } from './authenticity.service';
 import { EnrichmentService } from './enrichment.service';
+import { PossibleAiService } from './possible-ai.service';
 import { ReportIntakeService } from './report-intake.service';
 import { ReportWordsService } from './report-words.service';
 import { SentenceCheckService } from './sentence-check.service';
@@ -81,6 +82,7 @@ export const TOOL_CLASSES = [
     { provide: AGENT_TOOLS, useFactory: (...tools: unknown[]) => tools, inject: TOOL_CLASSES },
     DialogHistoryService,
     UsageService,
+    PossibleAiService,
     AuthenticityService,
     EnrichmentService,
     ReportWordsService,
@@ -96,6 +98,7 @@ export const TOOL_CLASSES = [
   exports: [
     AgentService,
     UsageService,
+    PossibleAiService,
     AuthenticityService,
     EnrichmentService,
     ReportWordsService,

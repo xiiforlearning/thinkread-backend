@@ -10,7 +10,8 @@ type Rule =
   | { kind: 'int'; min: number; max: number }
   | { kind: 'number'; min: number; max: number }
   | { kind: 'time' }
-  | { kind: 'date' };
+  | { kind: 'date' }
+  | { kind: 'bool' };
 
 /**
  * What the owner may change from the dashboard: a dotted path into
@@ -32,8 +33,19 @@ export const EDITABLE_SETTINGS: Record<string, Rule> = {
   'reminders.tiredDays': { kind: 'int', min: 1, max: 14 },
   'health.yellowInactiveDays': { kind: 'int', min: 1, max: 30 },
   'health.redInactiveDays': { kind: 'int', min: 1, max: 60 },
+  'input.blockPaste': { kind: 'bool' },
   'ai.spotCheckProbability': { kind: 'number', min: 0, max: 1 },
   'ai.dailyTokenLimitPerStudent': { kind: 'int', min: 1_000, max: 5_000_000 },
+  // Possible AI (ТЗ v3 §3.3): the four thresholds the teacher tunes for the proportion of true
+  // cards. The ranges keep a typo from flooding the list or switching the flag off; the other
+  // thresholds stay in code. A change applies to reports handed in after it.
+  'ai.possibleAi.weeklyLimit': { kind: 'int', min: 1, max: 50 },
+  'ai.possibleAi.aboveLevelWords': { kind: 'int', min: 1, max: 10 },
+  'ai.possibleAi.style.minMarkers': { kind: 'int', min: 1, max: 6 },
+  'ai.possibleAi.errors.minDrop': { kind: 'number', min: 0.5, max: 10 },
+  // The clean-report card: at most this many errors per 100 words. 0 = only a text with no
+  // errors at all; 3 is already every seventh report of the school.
+  'ai.possibleAi.clean.maxErrors': { kind: 'number', min: 0, max: 3 },
 };
 
 export interface SettingView {
@@ -84,6 +96,10 @@ export function validateSetting(key: string, value: unknown): unknown {
   if (rule.kind === 'time') {
     if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))
       throw invalid(key, value);
+    return value;
+  }
+  if (rule.kind === 'bool') {
+    if (typeof value !== 'boolean') throw invalid(key, value);
     return value;
   }
   if (rule.kind === 'date') {

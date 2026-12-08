@@ -1,0 +1,315 @@
+import { globalConfig } from '../../config/global.config';
+import { FragmentMark, ReportMetrics } from '../flags/flag.enums';
+import { findPhrases, sentencesOf } from './style-markers';
+
+/**
+ * The rules of the Possible AI flag (ТЗ v3 §3) as pure functions: the profile of a student
+ * from the last measured reports, the three groups of signs, the strength of a card. No model
+ * here and no database — numbers in, a decision out; every threshold comes from
+ * `globalConfig.ai.possibleAi`.
+ */
+
+/** Metrics measured the v3 way with enough prose — the only ones a profile is built from. */
+export type Measured = ReportMetrics & Required<Pick<ReportMetrics, 'v' | 'errorCats' | 'style'>>;
+
+export function isMeasured(m: ReportMetrics | null | undefined): m is Measured {
+  return (
+    !!m && m.v === 3 && !!m.style && !!m.errorCats && m.words >= globalConfig.ai.possibleAi.minWords
+  );
+}
+
+export interface Profile {
+  /** The student's own reports, or the norm of the level when there are too few of them. */
+  basis: 'profile' | 'level';
+  reports: number;
+  errorsPer100: number;
+  /** The error categories the student makes most (up to three, each at least twice). */
+  typical: string[];
+  mechanicsPer100: number;
+  sentenceLen: number;
+  colloquial: number;
+  bookish: number;
+  /** Em dashes and semicolons over the whole profile. */
+  punct: number;
+  /** Closing "moral" phrases over the whole profile. */
+  moral: number;
+  /** Share of the profile's reports told in the present tense; null = unknown (level norm). */
+  presentShare: number | null;
+}
+
+function avg(xs: number[]): number {
+  return xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length;
+}
+function round1(x: number): number {
+  return Math.round(x * 10) / 10;
+}
+
+/**
+ * How the student usually writes: the last `history` measured reports (§3.1). With fewer than
+ * `minHistory` of them the comparison goes against the level's norm, and the flag then needs
+ * all three groups.
+ */
+export function buildProfile(history: readonly Measured[], level: string | null): Profile {
+  const cfg = globalConfig.ai.possibleAi;
+  const last = history.slice(0, cfg.history);
+  if (last.length < cfg.minHistory) {
+    const norm = cfg.levelNorms[level ?? ''] ?? cfg.levelNorms.INTERMEDIATE;
+    return {
+      basis: 'level',
+      reports: last.length,
+      errorsPer100: norm.errorsPer100,
+      typical: [],
+      mechanicsPer100: 0,
+      sentenceLen: norm.sentenceLen,
+      colloquial: norm.colloquial,
+      bookish: 0,
+      punct: 0,
+      moral: 0,
+      presentShare: null,
+    };
+  }
+  const cats = new Map<string, number>();
+  for (const m of last) {
+    for (const [cat, n] of Object.entries(m.errorCats)) {
+      if (cat !== 'MECHANICS') cats.set(cat, (cats.get(cat) ?? 0) + n);
+    }
+  }
+  const typical = [...cats.entries()]
+    .filter(([, n]) => n >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([cat]) => cat);
+  return {
+    basis: 'profile',
+    reports: last.length,
+    errorsPer100: round1(avg(last.map((m) => m.errorsPer100))),
+    typical,
+    mechanicsPer100: round1(avg(last.map((m) => m.mechanicsPer100 ?? 0))),
+    sentenceLen: round1(avg(last.map((m) => m.style.sentenceLen))),
+    colloquial: round1(avg(last.map((m) => m.style.colloquial))),
+    bookish: round1(avg(last.map((m) => m.style.bookish))),
+    punct: last.reduce((n, m) => n + m.style.punct, 0),
+    moral: last.reduce((n, m) => n + m.style.moral.length, 0),
+    presentShare: last.filter((m) => m.style.tense === 'PRESENT').length / last.length,
+  };
+}
+
+export type StyleMarkerId =
+  | 'TENSE'
+  | 'BOOKISH'
+  | 'NO_COLLOQUIAL'
+  | 'PUNCT'
+  | 'STRUCTURE'
+  | 'LONG_SENTENCES';
+
+export interface StyleMarker {
+  id: StyleMarkerId;
+  /** The words or signs behind it, for the card. */
+  evidence: string[];
+}
+
+/** Group B (§3.4): where the report departs from the way the student usually writes. */
+export function styleMarkers(now: Measured, profile: Profile): StyleMarker[] {
+  const cfg = globalConfig.ai.possibleAi.style;
+  const out: StyleMarker[] = [];
+  const s = now.style;
+
+  // A clean dramatic present from a student who tells stories in the past or mixes tenses.
+  if (
+    s.tense === 'PRESENT' &&
+    (now.errorCats.TENSE ?? 0) === 0 &&
+    profile.presentShare !== null &&
+    profile.presentShare <= cfg.presentUsualShare
+  )
+    out.push({ id: 'TENSE', evidence: [] });
+
+  const bookishCount = Math.round((s.bookish * now.words) / 100);
+  if (bookishCount >= cfg.bookishMin && s.bookish >= cfg.bookishFactor * profile.bookish)
+    out.push({ id: 'BOOKISH', evidence: s.bookishWords });
+
+  if (
+    profile.colloquial >= cfg.colloquialUsual &&
+    s.colloquial === 0 &&
+    now.words >= cfg.colloquialMinWords
+  )
+    out.push({ id: 'NO_COLLOQUIAL', evidence: [] });
+
+  const newPunct = s.punct >= 1 && profile.punct === 0;
+  const cleanMechanics =
+    profile.mechanicsPer100 >= cfg.mechanicsUsual && (now.mechanicsPer100 ?? 0) === 0;
+  if (newPunct || cleanMechanics) out.push({ id: 'PUNCT', evidence: newPunct ? ['—'] : [] });
+
+  if (s.moral.length >= 1 && profile.moral === 0) out.push({ id: 'STRUCTURE', evidence: s.moral });
+
+  if (
+    s.sentenceLen >= cfg.sentenceLenMin &&
+    profile.sentenceLen > 0 &&
+    s.sentenceLen >= cfg.sentenceLenFactor * profile.sentenceLen
+  )
+    out.push({ id: 'LONG_SENTENCES', evidence: [] });
+
+  return out;
+}
+
+export interface Verdict {
+  flagged: boolean;
+  /** What made the card: two groups of three, or a very clean report alone. */
+  trigger: 'groups' | 'clean' | null;
+  groups: Array<'A' | 'B' | 'C'>;
+  weight: number;
+  errors: { now: number; usual: number; typicalGone: string[] };
+  markers: StyleMarker[];
+  /** Above-level words that are new for the student. */
+  aboveLevel: string[];
+}
+
+/**
+ * §3.3: a card needs signals from two of the three groups (all three when there is no profile
+ * yet); a student who rarely makes mistakes has no group A; a report with more errors than
+ * usual never has it (§3.5 rule 5).
+ */
+export function judge(
+  now: Measured,
+  newAboveLevel: readonly string[],
+  profile: Profile,
+  opts: {
+    /**
+     * The teacher dismissed a clean card of this student and confirmed none: clean is how he
+     * writes. Until a profile says so by itself, the level norm must not flag him again.
+     */
+    cleared?: boolean;
+  } = {},
+): Verdict {
+  const cfg = globalConfig.ai.possibleAi;
+  const usual = profile.errorsPer100;
+  const a =
+    usual >= cfg.errors.lowBaseline &&
+    now.errorsPer100 <= cfg.errors.maxShare * usual &&
+    usual - now.errorsPer100 >= cfg.errors.minDrop;
+  const typicalGone = profile.typical.filter((cat) => (now.errorCats[cat] ?? 0) === 0);
+  const markers = styleMarkers(now, profile);
+  const b = markers.length >= cfg.style.minMarkers;
+  const aboveLevel = [...new Set(newAboveLevel)];
+  const c = aboveLevel.length >= cfg.aboveLevelWords;
+
+  const groups: Array<'A' | 'B' | 'C'> = [];
+  if (a) groups.push('A');
+  if (b) groups.push('B');
+  if (c) groups.push('C');
+  const needed = profile.basis === 'level' ? 3 : cfg.minGroups;
+  // A very clean report against a usual (or a level) that is not clean — a card by itself.
+  const clean =
+    !(opts.cleared && profile.basis === 'level') &&
+    now.words >= cfg.clean.minWords &&
+    now.errorsPer100 <= cfg.clean.maxErrors &&
+    usual >= cfg.clean.minUsual;
+  const byGroups = groups.length >= needed;
+
+  // The groups first; inside the same number of groups — how far each sign went.
+  const strength =
+    (a ? ((usual - now.errorsPer100) / usual) * 3 + typicalGone.length * 0.5 : 0) +
+    (b ? Math.min(markers.length, 5) * 0.6 : 0) +
+    (c ? Math.min(aboveLevel.length, 8) * 0.375 : 0) +
+    // Among clean reports a long one is the stronger: one clean sentence proves little.
+    (clean ? Math.min(now.words, 300) / 100 : 0);
+  return {
+    flagged: byGroups || clean,
+    trigger: byGroups ? 'groups' : clean ? 'clean' : null,
+    groups,
+    weight: Math.round((groups.length * 10 + strength) * 100) / 100,
+    errors: { now: now.errorsPer100, usual, typicalGone: a ? typicalGone : [] },
+    markers,
+    aboveLevel,
+  };
+}
+
+/**
+ * The one or two neighbouring sentences with the most of what is "not his" — the words above
+ * the level and the style shifts — and where to highlight them (§3.6).
+ */
+export function pickFragment(
+  prose: string,
+  aboveLevel: readonly string[],
+): { text: string; marks: FragmentMark[] } | null {
+  const cfg = globalConfig.ai.possibleAi.style;
+  const sentences = sentencesOf(prose);
+  if (sentences.length === 0) return null;
+  const marksIn = (text: string): FragmentMark[] => {
+    const marks: FragmentMark[] = [];
+    for (const hit of findPhrases(text, aboveLevel)) marks.push({ ...span(hit), kind: 'level' });
+    for (const hit of findPhrases(text, [...cfg.bookish, ...cfg.moral]))
+      marks.push({ ...span(hit), kind: 'style' });
+    const sign = /[—;]/g;
+    let m: RegExpExecArray | null;
+    while ((m = sign.exec(text)) !== null)
+      marks.push({ start: m.index, end: m.index + 1, kind: 'style' });
+    // A word above the level wins over a style mark at the same place; no overlaps.
+    marks.sort((x, y) => x.start - y.start || (x.kind === 'level' ? -1 : 1));
+    const out: FragmentMark[] = [];
+    for (const mark of marks) {
+      const last = out[out.length - 1];
+      if (!last || mark.start >= last.end) out.push(mark);
+    }
+    return out;
+  };
+  let best: { text: string; marks: FragmentMark[] } | null = null;
+  for (let i = 0; i < sentences.length; i += 1) {
+    for (const width of [1, 2]) {
+      const lastIdx = i + width - 1;
+      if (lastIdx >= sentences.length) continue;
+      const from = sentences[i].start;
+      const to = sentences[lastIdx].start + sentences[lastIdx].text.length;
+      const text = prose.slice(from, to).replace(/\s*\n\s*/g, ' ');
+      if (text.length > 420) continue;
+      const marks = marksIn(text);
+      // One sentence is enough when the second adds nothing.
+      if (!best || marks.length > best.marks.length) best = { text, marks };
+    }
+  }
+  return best ?? { text: sentences[0].text.slice(0, 420), marks: [] };
+}
+
+function span(hit: { start: number; end: number }): { start: number; end: number } {
+  return { start: hit.start, end: hit.end };
+}
+
+const QUOTED = /"[^"\n]{1,200}"|“[^”\n]{1,200}”|«[^»\n]{1,200}»/g;
+const TOKEN = /[A-Za-z]+/g;
+
+/**
+ * Words of the prose that may count as "above the level": lower-cased, each once, in the order
+ * they appear. Left out (§3.5 rule 6 and common sense): anything inside quotation marks — a
+ * title, a citation; capitalised words in the middle of a sentence — names; words under four
+ * letters.
+ */
+export function candidateWords(prose: string): string[] {
+  const text = prose.replace(QUOTED, (q) => ' '.repeat(q.length));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const sentence of sentencesOf(text)) {
+    let first = true;
+    let m: RegExpExecArray | null;
+    TOKEN.lastIndex = 0;
+    while ((m = TOKEN.exec(sentence.text)) !== null) {
+      const raw = m[0];
+      const isFirst = first;
+      first = false;
+      if (raw.length < 4) continue;
+      const followsApostrophe = /['’]/.test(sentence.text[m.index - 1] ?? '');
+      if (followsApostrophe) continue;
+      if (!isFirst && raw[0] === raw[0].toUpperCase()) continue;
+      const word = raw.toLowerCase();
+      if (seen.has(word)) continue;
+      seen.add(word);
+      out.push(word);
+    }
+  }
+  return out;
+}
+
+/** Every word form of a text, lower-cased — what the student has already used before. */
+export function usedWords(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const raw of text.match(TOKEN) ?? []) out.add(raw.toLowerCase());
+  return out;
+}

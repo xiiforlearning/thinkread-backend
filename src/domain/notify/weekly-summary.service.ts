@@ -93,6 +93,8 @@ export class WeeklySummaryService {
       this.flags.confirmedInWeek(ids, week).then((ex) => this.reports.topReaders(ids, week, 3, ex)),
       this.flags.list({ status: FlagStatus.NEW, studentIds: ids, limit: 500 }),
     ]);
+    // Cards folded by the weekly limit are not "waiting for a check".
+    const overLimit = await this.flags.overLimitIds(flags, this.config.timezone);
     const groups = groupIds ? groupsAll.filter((g) => groupIds.includes(g.chatId)) : groupsAll;
     const title = new Map(groups.map((g) => [g.chatId, groupTitle(g)]));
     const groupsOf = (id: string): string =>
@@ -161,7 +163,9 @@ export class WeeklySummaryService {
         .filter((x): x is NonNullable<typeof x> => x !== null),
       newFlags: flags.filter(
         (f) =>
-          f.createdAt >= bounds.from && f.createdAt < new Date(bounds.to.getTime() + 7 * DAY_MS),
+          !overLimit.has(f.id) &&
+          f.createdAt >= bounds.from &&
+          f.createdAt < new Date(bounds.to.getTime() + 7 * DAY_MS),
       ).length,
     };
   }
@@ -185,13 +189,14 @@ export class WeeklySummaryService {
         limit: 5,
       });
       if (before.some((f) => f.reason?.includes(summary.weekLabel))) continue;
-      await this.flags.raise({
+      const raised = await this.flags.raise({
         studentId: m.id,
         reportId: null,
         kind: FlagKind.NORM_MISSED_WEEK,
         reason: `Неделя ${summary.weekLabel}: не сдано ни одного из ${globalConfig.norms.readingPerWeek + globalConfig.norms.listeningPerWeek} отчётов. По правилу школы — повод для презентации.`,
       });
-      flagged += 1;
+      // Switched off since ТЗ v3: the No report table shows the week instead of cards.
+      if (raised) flagged += 1;
     }
     const sentTo: number[] = [];
     if (await this.notifier.sendToUser(this.access.ownerTelegramId, this.format(summary, true)))

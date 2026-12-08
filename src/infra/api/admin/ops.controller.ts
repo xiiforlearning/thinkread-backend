@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AdminRole } from '../../../domain/admins/admin.entity';
+import { PossibleAiService } from '../../../domain/ai/possible-ai.service';
+import { ReportsService } from '../../../domain/reports/reports.service';
 import { EnrichmentService } from '../../../domain/ai/enrichment.service';
 import { LexiconService } from '../../../domain/words/lexicon.service';
 import {
@@ -30,6 +32,8 @@ export class AdminOpsController {
     private readonly summary: WeeklySummaryService,
     private readonly lexicon: LexiconService,
     private readonly enrichment: EnrichmentService,
+    private readonly reports: ReportsService,
+    private readonly possibleAi: PossibleAiService,
   ) {}
 
   @Get('words/lexicon-gaps')
@@ -52,6 +56,29 @@ export class AdminOpsController {
     const queued = (await this.lexicon.missingForWords()).length;
     if (queued > 0) this.enrichment.enrichMissingLater();
     return { queued };
+  }
+
+  @Get('reports/unmeasured')
+  @ApiOperation({
+    summary:
+      'Owner: how many reports are not measured for the Possible AI profile yet (ТЗ v3: errors by category, style, words above the level)',
+  })
+  async unmeasured(@CurrentPrincipal() principal: Principal): Promise<{ reports: number }> {
+    this.scope.assertOwner(await this.scope.resolve(principal));
+    return { reports: await this.reports.countUnmeasured() };
+  }
+
+  @Post('reports/remeasure')
+  @ApiOperation({
+    summary:
+      'Owner: measure the newest unmeasured reports in the background (one model call each, no cards for old reports); poll reports/unmeasured for progress',
+  })
+  async remeasure(@CurrentPrincipal() principal: Principal): Promise<{ queued: number }> {
+    this.scope.assertOwner(await this.scope.resolve(principal));
+    const queued = Math.min(await this.reports.countUnmeasured(), 300);
+    // Already running: nothing new is queued (the earlier run goes on).
+    const started = queued > 0 && this.possibleAi.remeasureLater(queued);
+    return { queued: started ? queued : 0 };
   }
 
   @Post('reminders/run')

@@ -198,6 +198,109 @@ describe('ReportIntakeService', () => {
     expect(s.dialogState.reportDraft).toBeUndefined();
   });
 
+  it('words typed on the confirmation screen are polished like the list of the report', async () => {
+    const d = make(llmReturning(READING), {
+      extracted: { hasList: true, items: [{ word: 'wand', translation: 'палочка' }] },
+    });
+    const s = student(GroupLevel.INTERMEDIATE);
+    const id = draftId(await d.svc.submit(s, ReportType.READING, 'прочитал...', NOW, TZ));
+    d.reportWords.extract.mockResolvedValueOnce({
+      hasList: true,
+      dropped: 0,
+      items: [
+        { word: 'wand', translation: 'палочка', suggested: false, context: null, basic: false },
+        {
+          word: 'suppose',
+          translation: 'полагать',
+          suggested: true,
+          context: 'I suppose he is a wizard.',
+          basic: false,
+        },
+      ],
+    });
+
+    await d.svc.confirm(
+      s,
+      id,
+      [
+        { word: 'wand', translation: 'палочка' },
+        { word: 'Soppose', translation: null },
+      ],
+      NOW,
+      TZ,
+    );
+
+    // The typed word went to the model together with the report, as one more list.
+    expect(d.reportWords.extract).toHaveBeenLastCalledWith(s, 'прочитал...\n\nNew words:\nSoppose');
+    expect(d.words.addWords).toHaveBeenCalledWith(
+      s,
+      [
+        { word: 'wand', translation: 'палочка', example: null },
+        { word: 'suppose', translation: 'полагать', example: 'I suppose he is a wizard.' },
+      ],
+      { source: 'READING', sourceReportId: 'r1' },
+    );
+  });
+
+  it('typed words stay as typed when the model gives back fewer of them — nothing vanishes', async () => {
+    const d = make(llmReturning(READING), {
+      extracted: { hasList: true, items: [{ word: 'wand', translation: 'палочка' }] },
+    });
+    const s = student(GroupLevel.INTERMEDIATE);
+    const id = draftId(await d.svc.submit(s, ReportType.READING, 'прочитал...', NOW, TZ));
+    d.reportWords.extract.mockResolvedValueOnce({
+      hasList: true,
+      dropped: 0,
+      items: [
+        { word: 'suppose', translation: null, suggested: false, context: null, basic: false },
+      ],
+    });
+
+    await d.svc.confirm(
+      s,
+      id,
+      [
+        { word: 'Soppose', translation: null },
+        { word: 'Regret', translation: 'сожалеть' },
+      ],
+      NOW,
+      TZ,
+    );
+
+    expect(d.words.addWords).toHaveBeenCalledWith(
+      s,
+      [
+        { word: 'Soppose', translation: null, example: null },
+        { word: 'Regret', translation: 'сожалеть', example: null },
+      ],
+      { source: 'READING', sourceReportId: 'r1' },
+    );
+  });
+
+  it('a second confirmation of the same student waits for the first one', async () => {
+    const d = make(llmReturning(READING), {
+      extracted: { hasList: true, items: [{ word: 'wand', translation: 'палочка' }] },
+    });
+    const s = student(GroupLevel.INTERMEDIATE);
+    const id = draftId(await d.svc.submit(s, ReportType.READING, 'прочитал...', NOW, TZ));
+    // The daily limit is reached as soon as the first report is saved.
+    d.reports.saveReading.mockImplementation(async () => {
+      d.reports.dailyLimitReached.mockResolvedValue(true);
+      return { id: 'r1', method: null };
+    });
+    const draft = { ...s.dialogState };
+    const twin = student(GroupLevel.INTERMEDIATE, draft);
+
+    const [first, second] = await Promise.allSettled([
+      d.svc.confirm(s, id, undefined, NOW, TZ),
+      d.svc.confirm(twin, id, undefined, NOW, TZ),
+    ]);
+
+    expect(first.status).toBe('fulfilled');
+    expect(second.status).toBe('rejected');
+    expect(d.reports.saveReading).toHaveBeenCalledTimes(1);
+  });
+
   it('confirming without a list uses the extracted words minus duplicates', async () => {
     const d = make(llmReturning(READING), {
       extracted: {

@@ -129,4 +129,25 @@ describe('http log', () => {
     b.finish();
     expect(logger.lines).toEqual([]);
   });
+
+  it('hides the fragments of a student text quoted in flag cards', () => {
+    const out = redact({
+      data: {
+        rawText: 'I read ten pages…',
+        details: {
+          possibleAi: {
+            errorQuotes: ['he go to school', 'she dont know'],
+            aboveLevel: ['pivotal'],
+          },
+          claims: { GENERIC_RETELLING: [{ statement: 'общие слова', quote: 'it was about life' }] },
+        },
+      },
+    }) as { data: Record<string, unknown> };
+    const json = JSON.stringify(out);
+    expect(json).not.toContain('I read ten pages');
+    expect(json).not.toContain('he go to school');
+    expect(json).not.toContain('it was about life');
+    // Counted features are not text: they stay readable.
+    expect(json).toContain('pivotal');
+  });
 });

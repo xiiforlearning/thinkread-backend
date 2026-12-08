@@ -3,8 +3,8 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ErrorCode, ErrorLevel, ServiceCode } from '../../../common/codes';
 import { AppError } from '../../../common/errors';
 import { AdminRole } from '../../../domain/admins/admin.entity';
-import { kindsOf } from '../../../domain/flags/flags.service';
-import { FlagsService } from '../../../domain/flags/flags.service';
+import { FlagsService, isActiveKind, kindsOf } from '../../../domain/flags/flags.service';
+import { inputView } from '../../../domain/reports/input-stats';
 import { ReportsService } from '../../../domain/reports/reports.service';
 import { WordsService } from '../../../domain/words/words.service';
 import { JwtAuthGuard } from '../auth/guards';
@@ -57,8 +57,13 @@ export class AdminReportsController {
       slot: report.slot,
       parsed: report.parsed,
       aiMetrics: report.aiMetrics,
+      /** The typing counters of the Mini App and what they mean; null for older reports. */
+      input: inputView(report.inputStats),
       words: words.map(wordView),
-      flags: flags.map((f) => ({ id: f.id, status: f.status, kinds: kindsOf(f) })),
+      // Only the kinds in use: the cards of the switched-off kinds are not shown in feeds.
+      flags: flags
+        .filter((f) => kindsOf(f).some(isActiveKind))
+        .map((f) => ({ id: f.id, status: f.status, kinds: kindsOf(f) })),
     };
   }
 }

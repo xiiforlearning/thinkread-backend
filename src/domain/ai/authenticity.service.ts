@@ -5,7 +5,7 @@ import { AppConfigService } from '../../config/config.service';
 import { globalConfig } from '../../config/global.config';
 import { AiPurpose } from '../ai-log/ai-usage.entity';
 import { FlagClaim, FlagKind, ReportMetrics } from '../flags/flag.enums';
-import { FlagsService } from '../flags/flags.service';
+import { FlagsService, isActiveKind } from '../flags/flags.service';
 import { LEVEL_LABELS } from '../groups/messages';
 import { requiresRetelling } from '../groups/level';
 import { Report, ReportType } from '../reports/report.entity';
@@ -22,6 +22,7 @@ import {
   VERDICT_TOOL_NAME,
 } from './authenticity.prompt';
 import { LLM_PORT, LlmPort } from './llm.port';
+import { PossibleAiService } from './possible-ai.service';
 import { dedupeText, findQuote, isConnectedText, proseOf, wordCount } from './report-text';
 import { UsageService } from './usage.service';
 
@@ -45,6 +46,18 @@ export interface Analysis {
   /** Model statements thrown away because their quote was not in the text. */
   dropped: number;
 }
+
+/**
+ * The kinds the `report_evidence` call and the planted question exist for. While none of them
+ * is in use (ТЗ v3 §2) the call is not made at all: its cards would be seen by nobody.
+ */
+const LEGACY_AI_KINDS: readonly FlagKind[] = [
+  FlagKind.GENERIC_RETELLING,
+  FlagKind.REPEATED_RETELLING,
+  FlagKind.STYLE_MISMATCH,
+  FlagKind.TOO_POLISHED,
+  FlagKind.SPOT_CHECK_FAILED,
+];
 
 const EMPTY_EVIDENCE: AuthenticityEvidence = {
   findings: [],
@@ -81,6 +94,7 @@ export class AuthenticityService {
     private readonly flags: FlagsService,
     private readonly students: StudentsService,
     private readonly config: AppConfigService,
+    private readonly possibleAi: PossibleAiService,
   ) {}
 
   /** Fire-and-forget: the student's reply must not wait for this. */
@@ -91,6 +105,19 @@ export class AuthenticityService {
   }
 
   async check(report: Report, student: Student): Promise<void> {
+    // ТЗ v3: the Possible AI flag — its own measurement and rules; a failure here must not
+    // stop the older checks below (and the other way round).
+    await this.possibleAi.check(report, student).catch((err: Error) => {
+      this.logger.warn(`possible-ai check failed for report ${report.id}: ${err.message}`);
+    });
+    await this.legacyCheck(report, student);
+  }
+
+  /**
+   * The checks of the kinds switched off by ТЗ v3 §2 (kept, not deleted): every raise is a
+   * no-op while its kind is off, and the model is not called at all while none of them is on.
+   */
+  private async legacyCheck(report: Report, student: Student): Promise<void> {
     const recent = await this.reports.recent(
       student.id,
       report.type,
@@ -120,8 +147,12 @@ export class AuthenticityService {
       );
     }
 
+    if (!LEGACY_AI_KINDS.some(isActiveKind)) return;
     const analysis = await this.analyze({ report, previous, student });
-    await this.reports.setAiMetrics(report.id, analysis.metrics);
+    // The v3 measurement owns `ai_metrics` while Possible AI is in use: the profile is built
+    // from it, and the older numbers must not overwrite it.
+    if (!isActiveKind(FlagKind.POSSIBLE_AI))
+      await this.reports.setAiMetrics(report.id, analysis.metrics);
     if (analysis.dropped > 0)
       this.logger.log(
         `authenticity: ${analysis.dropped} unverifiable statement(s) dropped for report ${report.id}`,
@@ -374,6 +405,7 @@ export class AuthenticityService {
     question: string | null,
   ): Promise<void> {
     if (!question || report.type !== ReportType.LISTENING) return;
+    if (!isActiveKind(FlagKind.SPOT_CHECK_FAILED)) return;
     if (report.method === null || !requiresRetelling(report.method)) return;
     if (student.dialogState.pendingSpotCheckId) return;
     if (this.random() >= globalConfig.ai.spotCheckProbability) return;

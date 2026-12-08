@@ -20,6 +20,7 @@ import { SchedulerModule } from '../scheduler/scheduler.module';
 import { AdminFlagsController } from './admin/flags.controller';
 import { AdminGroupsController } from './admin/groups.controller';
 import { AdminChatController } from './admin/chat.controller';
+import { AdminNoReportController } from './admin/no-report.controller';
 import { AdminOpsController } from './admin/ops.controller';
 import { AdminOverviewController } from './admin/overview.controller';
 import { AdminReportsController } from './admin/reports.controller';
@@ -73,6 +74,7 @@ import { MeWordsController } from './me/words.controller';
     AdminReportsController,
     AdminStudentsController,
     AdminFlagsController,
+    AdminNoReportController,
     AdminGroupsController,
     AdminWordListsController,
     AdminSettingsController,

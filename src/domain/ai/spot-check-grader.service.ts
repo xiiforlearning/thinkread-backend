@@ -2,8 +2,8 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { AppConfigService } from '../../config/config.service';
 import { AiPurpose } from '../ai-log/ai-usage.entity';
-import { SpotCheckVerdict } from '../flags/flag.enums';
-import { FlagsService } from '../flags/flags.service';
+import { FlagKind, SpotCheckVerdict } from '../flags/flag.enums';
+import { FlagsService, isActiveKind } from '../flags/flags.service';
 import { ReportsService } from '../reports/reports.service';
 import { Student } from '../students/student.entity';
 import { StudentsService } from '../students/students.service';
@@ -40,6 +40,9 @@ export class SpotCheckGraderService {
   ): Promise<{ id: string; question: string; sourceTitle: string | null } | null> {
     const id = student.dialogState.pendingSpotCheckId;
     if (!id) return null;
+    // The automatic spot check is switched off (ТЗ v3 §2): a question planted before that is
+    // not shown any more — nobody would read the answer.
+    if (!isActiveKind(FlagKind.SPOT_CHECK_FAILED)) return null;
     const check = await this.flags.findSpotCheck(id);
     if (!check || check.answeredAt !== null) {
       await this.students.patchDialogState(student, { pendingSpotCheckId: undefined });

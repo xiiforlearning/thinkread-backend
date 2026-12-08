@@ -69,6 +69,7 @@ describe('WeeklySummaryService', () => {
     } as never,
     {
       confirmedInWeek: async () => new Set<string>(),
+      overLimitIds: async () => new Set<string>(),
       list: async (filter: { kind?: FlagKind; studentId?: string }) =>
         filter.kind === FlagKind.NORM_MISSED_WEEK
           ? raised

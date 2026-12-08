@@ -4,6 +4,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsISO8601,
   IsIn,
   IsInt,
   IsObject,
@@ -23,6 +24,18 @@ import { WordListScope, WordListStatus } from '../../../domain/words/word.enums'
 
 export class OverviewQueryDto {
   @IsOptional() @IsIn(['this', 'last']) week?: 'this' | 'last';
+}
+
+/** ТЗ v3 §4: a presentation mark of the No report table. */
+export class PresentationDto {
+  @IsIn(['assign', 'done']) action!: 'assign' | 'done';
+  /** Local day `YYYY-MM-DD` (a real date: 2026-02-31 is refused); default — today. */
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsISO8601({ strict: true }) date?: string;
+  /** Monday of the week the presentation is for. */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsISO8601({ strict: true })
+  weekStart?: string;
 }
 
 export class StudentsQueryDto {
@@ -48,12 +61,16 @@ export class FlagsQueryDto {
   @IsOptional() @IsEnum(FlagStatus) status?: FlagStatus;
   @IsOptional() @IsEnum(FlagKind) kind?: FlagKind;
   @IsOptional() @IsUUID('4') studentId?: string;
+  /** `active` (default) = the kinds in use, `disabled` = the switched-off kinds, `all`. */
+  @IsOptional() @IsIn(['active', 'disabled', 'all']) kinds?: 'active' | 'disabled' | 'all';
 }
 
 export class ReviewFlagDto {
-  @IsIn([FlagStatus.REVIEWED, FlagStatus.DISMISSED]) status!:
-    | FlagStatus.REVIEWED
-    | FlagStatus.DISMISSED;
+  /** CONFIRMED or DISMISSED (false alarm); REVIEWED is accepted for the old cards. */
+  @IsIn([FlagStatus.CONFIRMED, FlagStatus.DISMISSED, FlagStatus.REVIEWED]) status!:
+    | FlagStatus.CONFIRMED
+    | FlagStatus.DISMISSED
+    | FlagStatus.REVIEWED;
 }
 
 export class GroupPatchDto {

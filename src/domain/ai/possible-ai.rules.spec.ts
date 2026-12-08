@@ -1,0 +1,279 @@
+import { globalConfig } from '../../config/global.config';
+import { ReportMetrics } from '../flags/flag.enums';
+import {
+  buildProfile,
+  candidateWords,
+  isMeasured,
+  judge,
+  Measured,
+  pickFragment,
+  styleMarkers,
+} from './possible-ai.rules';
+import { styleOf, tenseOf } from './style-markers';
+
+/** A measured report of a student who writes with mistakes, in the past, with contractions. */
+function usual(over: Partial<Measured> = {}): Measured {
+  return {
+    v: 3,
+    words: 120,
+    errorsPer100: 7.5,
+    advanced: 0,
+    errorCats: { ARTICLE: 4, TENSE: 3, PREPOSITION: 2, MECHANICS: 3 },
+    mechanicsPer100: 2.5,
+    style: {
+      sentenceLen: 9,
+      colloquial: 2.5,
+      bookish: 0,
+      bookishWords: [],
+      punct: 0,
+      moral: [],
+      tense: 'PAST',
+    },
+    aboveLevel: [],
+    ...over,
+  };
+}
+
+/** The same student handing in a clean, grown-up text. */
+function polished(over: Partial<Measured> = {}): Measured {
+  return usual({
+    errorsPer100: 0.9,
+    errorCats: { SPELLING: 1 },
+    mechanicsPer100: 0,
+    style: {
+      sentenceLen: 17,
+      colloquial: 0,
+      bookish: 2.5,
+      bookishWords: ['however', 'ultimately', 'particularly'],
+      punct: 1,
+      moral: [],
+      tense: 'PRESENT',
+    },
+    ...over,
+  });
+}
+
+const five = [usual(), usual(), usual(), usual(), usual()];
+
+describe('Possible AI rules (ТЗ v3 §3)', () => {
+  it('builds the profile from the last five measured reports: the usual rate and typical errors', () => {
+    const p = buildProfile([...five, usual({ errorsPer100: 100 })], 'INTERMEDIATE');
+    expect(p).toMatchObject({
+      basis: 'profile',
+      reports: 5,
+      errorsPer100: 7.5,
+      typical: ['ARTICLE', 'TENSE', 'PREPOSITION'],
+      presentShare: 0,
+      punct: 0,
+    });
+  });
+
+  it('with fewer than three reports the level norm is the baseline', () => {
+    const p = buildProfile([usual(), usual()], 'PRE_INTERMEDIATE');
+    // The norm itself is a config value measured on the school's reports.
+    const norm = globalConfig.ai.possibleAi.levelNorms.PRE_INTERMEDIATE;
+    expect(p).toMatchObject({
+      basis: 'level',
+      reports: 2,
+      errorsPer100: norm.errorsPer100,
+      sentenceLen: norm.sentenceLen,
+      presentShare: null,
+    });
+  });
+
+  it('only v3 metrics with enough prose are part of a profile', () => {
+    const old: ReportMetrics = { words: 200, errorsPer100: 3, advanced: 0 };
+    expect(isMeasured(old)).toBe(false);
+    expect(isMeasured(usual({ words: 30 }))).toBe(false);
+    expect(isMeasured(usual())).toBe(true);
+    expect(isMeasured(null)).toBe(false);
+  });
+
+  it('three of three: fewer errors, a new style and new words above the level', () => {
+    const v = judge(
+      polished(),
+      ['seemingly', 'pivotal', 'underscores'],
+      buildProfile(five, 'INTERMEDIATE'),
+    );
+    expect(v.flagged).toBe(true);
+    expect(v.groups).toEqual(['A', 'B', 'C']);
+    expect(v.errors).toEqual({
+      now: 0.9,
+      usual: 7.5,
+      typicalGone: ['ARTICLE', 'TENSE', 'PREPOSITION'],
+    });
+    expect(v.markers.map((m) => m.id)).toEqual([
+      'TENSE',
+      'BOOKISH',
+      'NO_COLLOQUIAL',
+      'PUNCT',
+      'LONG_SENTENCES',
+    ]);
+  });
+
+  it('one group is not a flag; two are', () => {
+    const profile = buildProfile(five, 'INTERMEDIATE');
+    // Only the errors dropped: the style is his own and there are no new words.
+    const onlyA = judge(usual({ errorsPer100: 3, errorCats: {} }), [], profile);
+    expect(onlyA.groups).toEqual(['A']);
+    expect(onlyA.flagged).toBe(false);
+    expect(onlyA.trigger).toBeNull();
+    const ac = judge(
+      usual({ errorsPer100: 3, errorCats: {} }),
+      ['a', 'b', 'c'].map((x) => `${x}word`),
+      profile,
+    );
+    expect(ac.groups).toEqual(['A', 'C']);
+    expect(ac.flagged).toBe(true);
+    expect(ac.trigger).toBe('groups');
+  });
+
+  it('a very clean report is a card by itself (08.12.2026: the confirmed cases had no second group)', () => {
+    const profile = buildProfile(five, 'INTERMEDIATE');
+    const clean = judge(usual({ errorsPer100: 0.8, errorCats: {} }), [], profile);
+    expect(clean.groups).toEqual(['A']);
+    expect(clean.flagged).toBe(true);
+    expect(clean.trigger).toBe('clean');
+    // Two groups still rank above one clean report; a longer clean text above a shorter one.
+    const two = judge(
+      usual({ errorsPer100: 3, errorCats: {} }),
+      ['aword', 'bword', 'cword'],
+      profile,
+    );
+    expect(two.weight).toBeGreaterThan(clean.weight);
+    const longer = judge(usual({ errorsPer100: 0.8, errorCats: {}, words: 260 }), [], profile);
+    expect(longer.weight).toBeGreaterThan(clean.weight);
+  });
+
+  it('clean is not a card when the text is short, not clean enough, or clean is his usual', () => {
+    const profile = buildProfile(five, 'INTERMEDIATE');
+    expect(judge(usual({ errorsPer100: 0, errorCats: {}, words: 45 }), [], profile).flagged).toBe(
+      false,
+    );
+    expect(judge(usual({ errorsPer100: 1.6, errorCats: {} }), [], profile).flagged).toBe(false);
+    const strong = buildProfile(
+      [2.5, 3, 3.5].map((e) => usual({ errorsPer100: e })),
+      'ADVANCED',
+    );
+    expect(judge(usual({ errorsPer100: 0, errorCats: {} }), [], strong).flagged).toBe(false);
+  });
+
+  it('a first report is judged against the level norm; a student the teacher cleared is not', () => {
+    const level = buildProfile([], 'ADVANCED');
+    const first = judge(usual({ errorsPer100: 0, errorCats: {} }), [], level);
+    expect(first.flagged).toBe(true);
+    expect(first.trigger).toBe('clean');
+    expect(
+      judge(usual({ errorsPer100: 0, errorCats: {} }), [], level, { cleared: true }).flagged,
+    ).toBe(false);
+    // Once he has a profile of his own, it decides — cleared or not.
+    const own = buildProfile(five, 'ADVANCED');
+    expect(
+      judge(usual({ errorsPer100: 0, errorCats: {} }), [], own, { cleared: true }).flagged,
+    ).toBe(true);
+  });
+
+  it('three of three weighs more than two of three, a deeper drop more than a shallow one', () => {
+    const profile = buildProfile(five, 'INTERMEDIATE');
+    const three = judge(polished(), ['x1word', 'x2word', 'x3word'], profile);
+    const two = judge(polished(), [], profile);
+    expect(two.groups).toEqual(['A', 'B']);
+    expect(three.weight).toBeGreaterThan(two.weight);
+    const shallow = judge(polished({ errorsPer100: 3.5 }), [], profile);
+    expect(two.weight).toBeGreaterThan(shallow.weight);
+  });
+
+  it('more errors than usual is never a signal of group A (§3.5 rule 5: Sumayya, 25 Nov)', () => {
+    const profile = buildProfile(
+      [4.6, 4.6, 4.6].map((e) => usual({ errorsPer100: e })),
+      'PRE_INTERMEDIATE',
+    );
+    const v = judge(usual({ errorsPer100: 10.6 }), [], profile);
+    expect(v.groups).not.toContain('A');
+    expect(v.flagged).toBe(false);
+  });
+
+  it('a student who rarely makes mistakes has no group A: B and C must both fire', () => {
+    const clean = [1.2, 1.5, 1.0].map((e) => usual({ errorsPer100: e, errorCats: {} }));
+    const profile = buildProfile(clean, 'ADVANCED');
+    const v = judge(polished({ errorsPer100: 0 }), ['x1word', 'x2word', 'x3word'], profile);
+    expect(v.groups).toEqual(['B', 'C']);
+    expect(v.flagged).toBe(true);
+    expect(judge(polished({ errorsPer100: 0 }), [], profile).flagged).toBe(false);
+  });
+
+  it('without a profile all three groups are needed', () => {
+    const profile = buildProfile([usual()], 'PRE_INTERMEDIATE');
+    // Two groups are not enough here (the report is not clean enough for the clean card).
+    const twoGroups = judge(polished({ errorsPer100: 2.5 }), [], profile);
+    expect(twoGroups.groups).toEqual(['A', 'B']);
+    expect(twoGroups.flagged).toBe(false);
+    // The tense marker needs a profile; the other markers still make group B.
+    const all = judge(polished(), ['x1word', 'x2word', 'x3word'], profile);
+    expect(all.groups).toEqual(['A', 'B', 'C']);
+    expect(all.flagged).toBe(true);
+  });
+
+  it('the present tense is a marker only as a departure: a student who always writes in it is fine', () => {
+    const present = five.map((m) => ({ ...m, style: { ...m.style, tense: 'PRESENT' as const } }));
+    const markers = styleMarkers(polished(), buildProfile(present, 'ADVANCED'));
+    expect(markers.map((m) => m.id)).not.toContain('TENSE');
+  });
+});
+
+describe('style features counted by code (§3.4)', () => {
+  const ai =
+    'The story follows Jonas, a boy who lives in a seemingly perfect community. However, the ' +
+    'author gradually reveals that this perfection comes at a high price — people have lost the ' +
+    'ability to choose. Moreover, memory matters. Ultimately, this shows that freedom is pivotal.';
+  const own =
+    "I read 10 pages. It's about a boy and he didn't know about his family. And then he went " +
+    "to the old man. But he can't tell anybody. So it was hard for him.";
+
+  it('finds the bookish linkers, the dash and the moral in a polished text', () => {
+    const s = styleOf(ai);
+    expect(s.bookishWords).toEqual(
+      expect.arrayContaining(['however', 'moreover', 'ultimately', 'pivotal']),
+    );
+    expect(s.punct).toBe(1);
+    expect(s.moral).toEqual(['this shows that']);
+    expect(s.colloquial).toBe(0);
+    expect(s.tense).toBe('PRESENT');
+  });
+
+  it('finds the contractions and the simple starts in a student text', () => {
+    const s = styleOf(own);
+    expect(s.colloquial).toBeGreaterThan(5);
+    expect(s.bookishWords).toEqual([]);
+    expect(s.punct).toBe(0);
+    expect(tenseOf(own)).toBe('PAST');
+  });
+
+  it('the model’s tense label wins over the heuristic', () => {
+    expect(styleOf(own, 'MIXED').tense).toBe('MIXED');
+  });
+
+  it('candidate words skip quotes, names and short words', () => {
+    const words = candidateWords(
+      'I started a book called "The Giver and striking things". Then Jonas underscores the idea. It was big.',
+    );
+    expect(words).toEqual(
+      expect.arrayContaining(['started', 'book', 'called', 'then', 'underscores', 'idea']),
+    );
+    expect(words).not.toContain('jonas');
+    expect(words).not.toContain('striking');
+    expect(words).not.toContain('big');
+  });
+
+  it('picks the sentences with the most highlights and marks them without overlaps', () => {
+    const f = pickFragment(ai, ['seemingly', 'pivotal', 'reveals']);
+    expect(f).not.toBeNull();
+    const marked = (f?.marks ?? []).map((m) => `${m.kind}:${f?.text.slice(m.start, m.end)}`);
+    expect(marked).toEqual(
+      expect.arrayContaining(['level:seemingly', 'style:However', 'level:reveals', 'style:—']),
+    );
+    for (let i = 1; i < (f?.marks.length ?? 0); i += 1) {
+      expect(f?.marks[i].start).toBeGreaterThanOrEqual(f?.marks[i - 1].end ?? 0);
+    }
+  });
+});

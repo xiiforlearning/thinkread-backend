@@ -1,3 +1,4 @@
+import { globalConfig } from '../../../config/global.config';
 import { Group, groupTitle } from '../../../domain/groups/group.entity';
 import { listeningMethodFor, requiresRetelling } from '../../../domain/groups/level';
 import { Report } from '../../../domain/reports/report.entity';
@@ -25,6 +26,11 @@ export function profileView(student: Student, groups: Group[]): Record<string, u
     calmMode: calmUntil !== null && new Date(calmUntil) > new Date(),
     calmUntil,
     registeredAt: student.registeredAt,
+    /** How the report field behaves: the tracker always records, the ban is the owner's switch. */
+    input: {
+      blockPaste: globalConfig.input.blockPaste,
+      chunkChars: globalConfig.input.chunkChars,
+    },
   };
 }
 

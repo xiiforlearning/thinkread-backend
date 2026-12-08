@@ -7,6 +7,7 @@ import { AppConfigService } from '../../config/config.service';
 import { AccessService } from '../../domain/admins/access.service';
 import { LoginCodesService } from '../../domain/admins/login-codes.service';
 import { loginCodeMessages } from '../../domain/admins/messages';
+import { telegramName } from '../../domain/admins/staff-name.entity';
 import { GroupsService } from '../../domain/groups/groups.service';
 import { GROUP_LEVELS, GroupLevel } from '../../domain/groups/level';
 import { LEVEL_LABELS, groupMessages } from '../../domain/groups/messages';
@@ -187,6 +188,7 @@ export class BotUpdate {
     });
     if (gate.kind === 'reply' && gate.status === 'STAFF') {
       // Staff: any message is a request for the dashboard sign-in code.
+      await this.access.rememberName(ctx.from.id, telegramName(ctx.from));
       await ctx.reply(await this.staffLoginCode(ctx.from.id));
       return;
     }
