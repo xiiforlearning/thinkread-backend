@@ -254,8 +254,30 @@ rollout (hosting, the real bot, `AI_MODE=anthropic`) and polishing with the cust
   DISMISSED clears the student for good (`cleared`), CONFIRMED keeps the check on; while a
   card of the student waits for a decision no second one is raised in the same week
   (`aiDecisions().pending`). On the replay: 5 students in 5 weeks, 5–12 cards, two of them
-  the teacher's confirmed cases. What text alone cannot catch (a retyped text with typos, a
-  made-up word list, a report under 40 words) needs the class sample of §3.7 — not built yet.
+  the teacher's confirmed cases.
+- **Class sample, §3.7 (09.12.2026)** — `class_samples` (`domain/flags/class-sample.entity.ts`,
+  `ClassSamplesService` = storage; soft removal): a text the student wrote in front of the
+  teacher, typed in as it is. `PossibleAiService.measureSample()` measures it as a report
+  (`sample.runs` = 3 runs, the middle one kept — one run of a short text wobbles) and
+  `sampleFor()` hands the newest measured one, not older than `sample.maxAgeDays` (120), to
+  `buildProfile(history, level, sample)`: it counts as `sample.weight` reports in the style
+  and the typical errors, its words are "used before", there is a profile from the first
+  report (two groups of three), and the usual error rate cannot fall below
+  `sample.errorsShare` of the class rate — the rate itself is not compared (shorter text,
+  stress). The strong signal is its own trigger: sample ≥ `sample.minErrors` per 100 and a
+  very clean report → `trigger: 'sample'`, +15 weight, fixed reason (`sampleReason`), not
+  switched off by an earlier "false alarm". A fresh sample switches the `clean-profile` check
+  off (it is the check). `details.possibleAi.sample` records what was compared; the flag view
+  carries `classSample` (text, numbers) for the card. API (`AdminSamplesController`, owner and
+  the group's teachers): `GET/POST /admin/students/:id/samples`, `POST
+  /admin/samples/:id/measure`, `DELETE /admin/samples/:id`, `GET /admin/samples/needed` — who
+  should write one first (`sampleNeed()`: a confirmed card, always clean, an expired sample,
+  too few reports; batch queries `ReportsService.recentMetrics`, `FlagsService.aiCardsOf`).
+  Dashboard: the "Class sample" card on the student page, the "Class samples" page, the
+  "Compared with the class sample" line in the card. On the replay with the teacher's own
+  class text: 4 of the student's 6 early clean reports flagged (2 without), none of his 9
+  later honest ones. Not built: a photo of the sheet, writing the sample in the Mini App.
+  What a sample still cannot catch: a made-up word list, a report under 40 words.
 - **Owner settings:** five of the thresholds are in `EDITABLE_SETTINGS` (Settings screen of
   the dashboard, with ranges): `ai.possibleAi.weeklyLimit`, `aboveLevelWords`,
   `style.minMarkers`, `errors.minDrop`, `clean.maxErrors`. The rest stay in code. A change

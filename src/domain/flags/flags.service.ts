@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
+import { In, IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { ErrorCode, ErrorLevel, ServiceCode } from '../../common/codes';
 import { AppError } from '../../common/errors';
 import { globalConfig } from '../../config/global.config';
@@ -173,6 +173,14 @@ export class FlagsService {
         .filter((r) => r.status === FlagStatus.NEW)
         .map((r) => ({ reportId: r.reportId, at: r.createdAt })),
     };
+  }
+
+  /** Every Possible AI card of these students, any status — one query. */
+  aiCardsOf(studentIds: readonly string[]): Promise<Flag[]> {
+    if (studentIds.length === 0) return Promise.resolve([]);
+    return this.flags.find({
+      where: { studentId: In([...studentIds]), kind: FlagKind.POSSIBLE_AI },
+    });
   }
 
   /** The Possible AI card of a report, if there is one. */

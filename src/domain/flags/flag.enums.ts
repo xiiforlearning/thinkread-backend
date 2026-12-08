@@ -95,9 +95,10 @@ export interface PossibleAiDetails {
   /**
    * `groups` = two groups of three; `clean` = a very clean report alone (08.12.2026);
    * `clean-profile` = a very clean report of a student whose own reports have always been
-   * clean and whom the teacher has not checked yet — compared with the level norm.
+   * clean and whom the teacher has not checked yet — compared with the level norm;
+   * `sample` = a very clean report of a student who makes errors in the class sample (§3.7).
    */
-  trigger?: 'groups' | 'clean' | 'clean-profile';
+  trigger?: 'groups' | 'clean' | 'clean-profile' | 'sample';
   /** Strength of the card: the groups first, then how far each sign went. Sorts the list. */
   weight: number;
   /** `profile` = compared with the student's own reports, `level` = with the level's norm. */
@@ -121,6 +122,8 @@ export interface PossibleAiDetails {
   ask: string[];
   /** Verified error quotes (the folded "Errors found" list). */
   errorQuotes: string[];
+  /** The class sample the report was compared with (§3.7), when the student had a fresh one. */
+  sample?: { writtenOn: string; words: number; errorsPer100: number };
 }
 
 /**

@@ -2,6 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { GroupLevel } from '../groups/level';
 import { Report, ReportType } from '../reports/report.entity';
 import { Student } from '../students/student.entity';
+import { ClassSample } from '../flags/class-sample.entity';
 import { AI_REASON_TOOL_NAME, CLEAN_PROFILE_REASON } from './ai-reason.prompt';
 import { LlmPort, LlmRequest } from './llm.port';
 import { Measured } from './possible-ai.rules';
@@ -92,6 +93,7 @@ function make(
   model: ReturnType<typeof llm>;
   reports: Record<string, jest.Mock>;
   flags: Record<string, jest.Mock>;
+  samples: Record<string, jest.Mock>;
 } {
   const model = llm(answers);
   const reports = {
@@ -104,6 +106,10 @@ function make(
       .fn()
       .mockResolvedValue({ confirmed: new Set<string>(), cleared: false, pending: [] }),
   };
+  const samples = {
+    latestFor: jest.fn().mockResolvedValue(null),
+    setMetrics: jest.fn().mockResolvedValue(undefined),
+  };
   const svc = new PossibleAiService(
     model,
     { record: jest.fn().mockResolvedValue(undefined) } as never,
@@ -113,8 +119,9 @@ function make(
     { findMany: jest.fn().mockResolvedValue(new Map()) } as never,
     { aiModelAuthenticity: 'claude-haiku-4-5' } as never,
     {} as never,
+    samples as never,
   );
-  return { svc, model, reports, flags };
+  return { svc, model, reports, flags, samples };
 }
 
 const student = Object.assign(new Student(), {
@@ -363,6 +370,112 @@ describe('PossibleAiService (ТЗ v3 §3)', () => {
     });
     await cleared.svc.check(now, student);
     expect(cleared.flags.upsertPossibleAi).not.toHaveBeenCalled();
+  });
+
+  it('the class sample: errors in class and none in the report is a card, whatever the earlier reports say (§3.7)', async () => {
+    const answers = {
+      [REPORT_ERRORS_TOOL_NAME]: { errors: [], tense: 'PAST', word_levels: [] },
+    };
+    // Five earlier reports, all nearly clean — and a sample from class with many errors.
+    const history = earlier(5);
+    for (const r of history) r.aiMetrics = { ...usual(), errorsPer100: 0.6, errorCats: {} };
+    const sample = Object.assign(new ClassSample(), {
+      id: 'cs1',
+      studentId: 's1',
+      text: 'Yesterday we was read a story about boy who go to the forest and he find old house there.',
+      writtenOn: '2026-11-20',
+      metrics: { ...usual(), errorsPer100: 12.1 },
+    });
+    const { svc, flags, samples, model } = make(answers, history);
+    samples.latestFor.mockResolvedValue(sample);
+    const complete = jest.spyOn(model, 'complete');
+    await svc.check(report(OWN), student);
+    expect(flags.upsertPossibleAi).toHaveBeenCalledTimes(1);
+    const call = flags.upsertPossibleAi.mock.calls[0][0];
+    expect(call.details.possibleAi.trigger).toBe('sample');
+    expect(call.details.possibleAi.sample).toEqual({
+      writtenOn: '2026-11-20',
+      words: usual().words,
+      errorsPer100: 12.1,
+    });
+    // The usual is lifted to half of the class rate; the sentence is fixed, no second call.
+    expect(call.details.possibleAi.errors.usual).toBe(6.1);
+    expect(call.reason).toContain('12,1 на 100 слов');
+    expect(complete).toHaveBeenCalledTimes(1);
+
+    // A sample older than the limit no longer sets the norm: back to "always clean".
+    const old = make(answers, history);
+    old.samples.latestFor.mockResolvedValue(
+      Object.assign(new ClassSample(), { ...sample, writtenOn: '2026-06-01' }),
+    );
+    await old.svc.check(report(OWN), student);
+    expect(old.flags.upsertPossibleAi.mock.calls[0][0].details.possibleAi.trigger).toBe(
+      'clean-profile',
+    );
+
+    // A clean sample: he writes like this in class too — no card at all.
+    const clean = make(answers, history);
+    clean.samples.latestFor.mockResolvedValue(
+      Object.assign(new ClassSample(), {
+        ...sample,
+        metrics: { ...usual(), errorsPer100: 1.2 },
+      }),
+    );
+    await clean.svc.check(report(OWN), student);
+    expect(clean.flags.upsertPossibleAi).not.toHaveBeenCalled();
+  });
+
+  it('a class sample is measured like a report and the metrics are stored on it', async () => {
+    const { svc, samples } = make(
+      {
+        [REPORT_ERRORS_TOOL_NAME]: {
+          errors: [{ quote: 'we was read', category: 'AGREEMENT' }],
+          tense: 'PAST',
+          word_levels: [],
+        },
+      },
+      [],
+    );
+    const text =
+      'Yesterday we was read a story about a boy. He lives near the forest and every day he goes there with his dog. One day they find an old house. Nobody lives in it, but the door is open and they decide to look inside.';
+    const sample = Object.assign(new ClassSample(), { id: 'cs1', studentId: 's1', text });
+    const metrics = await svc.measureSample(sample, student);
+    expect(metrics?.v).toBe(3);
+    expect(metrics?.errorCats).toEqual({ AGREEMENT: 1 });
+    expect(samples.setMetrics).toHaveBeenCalledWith('cs1', metrics);
+
+    // Three runs, the middle one is kept: 2, 0 and 1 errors found — the run with one wins.
+    const answers = [2, 0, 1].map((n) => ({
+      errors: [
+        { quote: 'we was read', category: 'AGREEMENT' },
+        { quote: 'they find', category: 'TENSE' },
+      ].slice(0, n),
+      tense: 'PAST',
+      word_levels: [],
+    }));
+    const wobbly = make({}, []);
+    let call = 0;
+    (wobbly.svc as unknown as { llm: LlmPort }).llm = {
+      complete: async () =>
+        ({
+          content: [
+            { type: 'tool_use', id: 't', name: REPORT_ERRORS_TOOL_NAME, input: answers[call++] },
+          ],
+          usage: { input_tokens: 1, output_tokens: 1 },
+        }) as never,
+    };
+    const middle = await wobbly.svc.measureSample(sample, student);
+    expect(call).toBe(3);
+    expect(middle?.errorCats).toEqual({ AGREEMENT: 1 });
+
+    // Too short to measure: kept, marked unmeasured.
+    const short = Object.assign(new ClassSample(), {
+      id: 'cs2',
+      studentId: 's1',
+      text: 'We was read.',
+    });
+    expect(await svc.measureSample(short, student)).toBeNull();
+    expect(samples.setMetrics).toHaveBeenLastCalledWith('cs2', null);
   });
 
   it('falls back to the rule-based sentence when the reason call fails', async () => {

@@ -38,6 +38,15 @@ export class PresentationDto {
   weekStart?: string;
 }
 
+/** ТЗ v3 §3.7: a text the student wrote in class, typed or pasted by the teacher as it is. */
+export class ClassSampleDto {
+  @IsString() @MinLength(1) @MaxLength(6000) text!: string;
+  /** Local day `YYYY-MM-DD` it was written; default — today. */
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsISO8601({ strict: true }) writtenOn?: string;
+  /** Where it comes from: "retelling in class, 15 minutes". */
+  @IsOptional() @IsString() @MaxLength(200) note?: string;
+}
+
 export class StudentsQueryDto {
   @IsOptional() @IsString() @MaxLength(100) q?: string;
   @IsOptional() @IsIn(['good', 'warn', 'bad']) health?: 'good' | 'warn' | 'bad';

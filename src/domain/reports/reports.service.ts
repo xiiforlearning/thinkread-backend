@@ -452,6 +452,35 @@ export class ReportsService {
     });
   }
 
+  /**
+   * The v3 metrics of each student's newest measured reports (up to `perStudent`, newest
+   * first) — the profiles of many students in one query, without the texts.
+   */
+  async recentMetrics(
+    studentIds: readonly string[],
+    perStudent: number,
+    minWords: number,
+  ): Promise<Map<string, ReportMetrics[]>> {
+    const out = new Map<string, ReportMetrics[]>();
+    if (studentIds.length === 0) return out;
+    const rows: Array<{ student_id: string; ai_metrics: ReportMetrics }> = await this.repo.query(
+      `SELECT student_id, ai_metrics FROM (
+         SELECT student_id, ai_metrics, created_at,
+                row_number() OVER (PARTITION BY student_id ORDER BY created_at DESC) AS rn
+           FROM reports
+          WHERE student_id = ANY($1::uuid[])
+            AND ai_metrics->>'v' = '3'
+            AND (ai_metrics->>'words')::int >= $2
+       ) t
+       WHERE rn <= $3
+       ORDER BY student_id, created_at DESC`,
+      [[...studentIds], minWords, perStudent],
+    );
+    for (const row of rows)
+      out.set(row.student_id, [...(out.get(row.student_id) ?? []), row.ai_metrics]);
+    return out;
+  }
+
   /** Reports with prose that were not measured the v3 way yet, newest first — the backfill. */
   unmeasured(limit: number): Promise<Report[]> {
     return this.unmeasuredQuery().orderBy('r.created_at', 'DESC').take(limit).getMany();
