@@ -1,5 +1,6 @@
 import {
   ArgumentsHost,
+  BadRequestException,
   CallHandler,
   Catch,
   ExceptionFilter,
@@ -10,7 +11,8 @@ import {
   Logger,
   NestInterceptor,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
+import { STATUS_CODES } from 'node:http';
 import { Observable, map } from 'rxjs';
 import { ErrorCode } from '../../../common/codes';
 import { AppError } from '../../../common/errors';
@@ -39,6 +41,19 @@ const STATUS_BY_ERROR: Partial<Record<string, HttpStatus>> = {
   [ErrorCode.AI_RATE_LIMITED]: HttpStatus.SERVICE_UNAVAILABLE,
 };
 
+/**
+ * A 4xx raised below Nest — by the body parser, for one: "request entity too large" is an
+ * `http-errors` error, not an `HttpException`. Such an error says the status twice
+ * (`status === statusCode`) and marks it as meant for the client (`expose`). Any other error
+ * that happens to carry a `status` — a failed call of an SDK, say — is ours: a 500.
+ */
+export function clientErrorStatus(exception: unknown): number | undefined {
+  if (!exception || typeof exception !== 'object') return undefined;
+  const { status, statusCode, expose } = exception as Record<string, unknown>;
+  if (expose !== true || typeof status !== 'number' || status !== statusCode) return undefined;
+  return Number.isInteger(status) && status >= 400 && status < 500 ? status : undefined;
+}
+
 /** `{ error: { code, message, details? } }` for every failure; codes are `{level}{service}{error}`. */
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
@@ -48,6 +63,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
     // Global filters also wrap the bot's handlers (nestjs-telegraf); leave those to telegraf.
     if (host.getType() !== 'http') throw exception;
     const res = host.switchToHttp().getResponse<Response>();
+    const req = host.switchToHttp().getRequest<Request | undefined>();
     if (exception instanceof AppError) {
       const status =
         STATUS_BY_ERROR[exception.error] ??
@@ -58,12 +74,29 @@ export class ApiExceptionFilter implements ExceptionFilter {
       });
       return;
     }
+    if (exception instanceof BadRequestException && !req?.route) {
+      // No route was reached: the body is not JSON or the URL cannot be decoded (Nest turns the
+      // parser's SyntaxError into this exception). The parser's message quotes the body it
+      // could not read — a piece of a student's text — so it is not repeated.
+      res
+        .status(HttpStatus.BAD_REQUEST)
+        .json({ error: { code: 'HTTP400', message: 'Malformed request' } });
+      return;
+    }
     if (exception instanceof HttpException) {
       const body = exception.getResponse();
       const details =
         typeof body === 'object' ? (body as Record<string, unknown>) : { message: body };
       res.status(exception.getStatus()).json({
         error: { code: `HTTP${exception.getStatus()}`, message: exception.message, details },
+      });
+      return;
+    }
+    const status = clientErrorStatus(exception);
+    if (status) {
+      // Only the status is taken: the parser keeps the raw body on its error.
+      res.status(status).json({
+        error: { code: `HTTP${status}`, message: STATUS_CODES[status] ?? 'Request refused' },
       });
       return;
     }

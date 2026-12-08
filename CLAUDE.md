@@ -71,6 +71,18 @@ rollout (hosting, the real bot, `AI_MODE=anthropic`) and polishing with the cust
 - Every success is `{ data }` (lists return `{ data, meta: { nextCursor } }`), every failure
   `{ error: { code, message, details? } }` with the `{level}{service}{error}` code; the HTTP
   status comes from the error code table in `common/http.ts`.
+  Framework errors answer `HTTP<status>`. A 4xx raised below Nest (the body parser's 413 for
+  a body over the limit — `http-errors`, not an `HttpException`) keeps its status with a fixed
+  message (`clientErrorStatus()`: `expose` and `status === statusCode`; an SDK error that
+  merely carries a `status` stays a 500). Malformed JSON answers `HTTP400` "Malformed request"
+  — the parser's own message quotes the body and is not repeated.
+- Input text is cleaned in one place: `DbSafeTextPipe` (`common/pipes.ts`, global, registered
+  in `main.ts` before the `ValidationPipe`) runs on every body, query and route parameter —
+  `dbSafeDeep()` (`src/common/db-text.ts`) drops NUL bytes and replaces a lone surrogate with
+  U+FFFD (valid JSON, refused by Postgres `text` / `jsonb`). DTOs need nothing of their own.
+- The database log never prints parameter values: `DbLogger` (`infra/db/db-logger.ts`) prints
+  a failed query with the statement, the error and the parameters' types and lengths only —
+  a failed INSERT used to put the student's whole text into the log.
 - Controllers are thin (DTO validation with class-validator, serializers in `me/serializers.ts`);
   rules live in domain services. `ReportIntakeService` (domain/ai) is the form-side twin of the
   chat tools: one forced-tool parse of the fields, `missingListeningFields`, a draft in

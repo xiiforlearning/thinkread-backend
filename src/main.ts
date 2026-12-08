@@ -6,6 +6,7 @@ import { AppModule } from './app.module';
 import { AppConfigService } from './config/config.service';
 import { ApiExceptionFilter, DataEnvelopeInterceptor } from './infra/api/common/http';
 import { httpLogMiddleware } from './infra/api/common/http-log';
+import { DbSafeTextPipe } from './infra/api/common/pipes';
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger('Bootstrap');
@@ -17,6 +18,8 @@ async function bootstrap(): Promise<void> {
   const config = app.get(AppConfigService);
   app.use(httpLogMiddleware(config.httpLog));
   app.useGlobalPipes(
+    // Order matters: the text is cleaned before the DTO is validated and built.
+    new DbSafeTextPipe(),
     new ValidationPipe({ whitelist: true, transform: true, forbidUnknownValues: false }),
   );
   app.useGlobalFilters(new ApiExceptionFilter());
